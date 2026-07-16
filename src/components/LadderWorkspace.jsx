@@ -13,8 +13,8 @@ const createInstruction = (type, id, group, tag = null) => {
   if (type === 'MOVE') return { ...base, source: '', target: '' };
   if (['ADD', 'SUB', 'MUL', 'DIV'].includes(type)) return { ...base, in1: '', in2: '', out: '' };
   if (type === 'COMPARE') return { ...base, left: '', operator: '==', right: '' };
-  if (type === 'CNT') return { ...base, pv: '0', reset: '' };
-  if (type === 'CNTR') return { ...base, pv: '0', up: '', down: '', reset: '' };
+  if (type === 'CNT') return { ...base, pv: '0', reset: '' }; 
+  if (type === 'CNTR') return { ...base, pv: '0', down: '', reset: '' }; 
   if (type === 'BRANCH') return { ...base, branches: [[], []] };
   return base;
 };
@@ -23,7 +23,7 @@ const INSTRUCTION_TYPES = ['MOVE', 'ADD', 'SUB', 'MUL', 'DIV', 'CNT', 'CNTR', 'C
 const INSTRUCTION_LABELS = {
   MOVE: 'MOVE — IN, OUT', ADD: 'ADD — IN1, IN2, OUT', SUB: 'SUB — IN1, IN2, OUT',
   MUL: 'MUL — IN1, IN2, OUT', DIV: 'DIV — IN1, IN2, OUT',
-  CNT: 'CNT — Tag, Target, Reset', CNTR: 'CNTR — Tag, Target, Up, Down, Reset',
+  CNT: 'CNT — Output, Target, Reset', CNTR: 'CNTR — Output, Target, Up, Down, Reset',
   COMPARE: 'COMPARE — >, <, >=, <=, =='
 };
 
@@ -32,8 +32,8 @@ const isIncompleteInstruction = (element) => {
   if (element.type === 'MOVE') return !element.source || !element.target;
   if (['ADD', 'SUB', 'MUL', 'DIV'].includes(element.type)) return !element.in1 || !element.in2 || !element.out;
   if (element.type === 'COMPARE') return !element.left || !element.right || !['>', '<', '>=', '<=', '=='].includes(element.operator);
-  if (element.type === 'CNT') return !element.tag || !element.pv || !element.reset; 
-  if (element.type === 'CNTR') return !element.tag || !element.pv || !element.down || !element.reset; 
+  if (element.type === 'CNT') return !element.Output || !element.pv || !element.reset; 
+  if (element.type === 'CNTR') return !element.Output || !element.pv || !element.down || !element.reset; 
   return false;
 };
 
@@ -77,16 +77,111 @@ const InstructionMenuPortal = ({ instructionMenu, setInstructionMenu, instructio
 };
 
 const LadderWorkspace = () => {
-  const { rungs, setRungs, tags, powerMap, counters } = useContext(PlcContext);
+  const { rungs, setRungs, tags, setTags, setHistory, powerMap, counters, undo, redo } = useContext(PlcContext);
   const [clipboard, setClipboard] = useState({ type: null, data: null });
   const [selectedItem, setSelectedItem] = useState(null);
   const [selectedRungs, setSelectedRungs] = useState([]);
+  
+  const [selectedElements, setSelectedElements] = useState({ rungId: null, ids: [] });
+  const [dragBox, setDragBox] = useState(null);
   const [draggedRungId, setDraggedRungId] = useState(null);
   const [rungDropId, setRungDropId] = useState(null);
   const [movedRungId, setMovedRungId] = useState(null);
   const [instructionMenu, setInstructionMenu] = useState(null);
   const instructionInputRef = useRef(null);
   const workspaceContainerRef = useRef(null);
+
+  const [projectName, setProjectName] = useState("Untitled Project");
+  const fileInputRef = useRef(null);
+
+  // ================= FITUR SAVE & LOAD =================
+  
+  // 1. Save ke LocalStorage
+  const saveToLocalStorage = () => {
+    const dataToSave = {
+      projectName,
+      tags,
+      // Kita simpan object rungs saat ini ke dalam struktur history present
+      rungs: rungs 
+    };
+    localStorage.setItem('plc_ladder_diagram', JSON.stringify(dataToSave));
+    alert(`Project "${projectName}" berhasil disimpan di browser!`);
+  };
+
+  // 2. Load dari LocalStorage
+  const loadFromLocalStorage = () => {
+    const savedData = localStorage.getItem('plc_ladder_diagram');
+    if (!savedData) {
+      alert("Tidak ada data project yang tersimpan di browser.");
+      return;
+    }
+
+    try {
+      const parsed = JSON.parse(savedData);
+      if (parsed.projectName) setProjectName(parsed.projectName);
+      if (parsed.tags) setTags(parsed.tags);
+      if (parsed.rungs) {
+        // Reset history ke kondisi rungs yang di-load
+        setHistory({
+          past: [],
+          present: parsed.rungs,
+          future: []
+        });
+      }
+      alert(`Project "${parsed.projectName || 'Untitled'}" berhasil di-load!`);
+    } catch (error) {
+      alert("Gagal membaca data simpanan: Format tidak valid.");
+    }
+  };
+
+  // 3. Export ke file JSON (Bisa diunduh)
+  const exportToJsonFile = () => {
+    const dataToSave = {
+      projectName,
+      tags,
+      rungs: rungs
+    };
+    const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(dataToSave, null, 2));
+    const downloadAnchor = document.createElement('a');
+    downloadAnchor.setAttribute("href", dataStr);
+    downloadAnchor.setAttribute("download", `${projectName.replace(/\s+/g, '_')}_ladder.json`);
+    document.body.appendChild(downloadAnchor);
+    downloadAnchor.click();
+    downloadAnchor.remove();
+  };
+
+  // 4. Import dari file JSON
+  const handleImportJson = (e) => {
+    const fileReader = new FileReader();
+    const file = e.target.files[0];
+    if (!file) return;
+
+    fileReader.onload = (event) => {
+      try {
+        const parsed = JSON.parse(event.target.result);
+        if (parsed.projectName) setProjectName(parsed.projectName);
+        if (parsed.tags) setTags(parsed.tags);
+        if (parsed.rungs) {
+          setHistory({
+            past: [],
+            present: parsed.rungs,
+            future: []
+          });
+        }
+        alert(`File "${file.name}" berhasil di-import!`);
+      } catch (err) {
+        alert("Gagal membaca file JSON. Pastikan format filenya sesuai.");
+      }
+    };
+    fileReader.readAsText(file);
+    // Reset file input value agar file yang sama bisa di-upload ulang jika perlu
+    e.target.value = "";
+  };
+
+
+
+  // Ref stabil (tidak ikut remount) untuk deteksi double-click manual pada kontak
+  const lastTagClickRef = useRef({ id: null, time: 0 });
 
   const doubleCoilTags = useMemo(() => {
     const counts = {};
@@ -112,10 +207,44 @@ const LadderWorkspace = () => {
       });
   };
 
+  // Cari index elemen di dalam array tempatnya berada (top-level rung.elements ATAU branches[targetPath] tertentu)
+  const findElementIndexInScope = (rung, branchId, targetPath, elementId) => {
+    if (!branchId) return (rung?.elements || []).findIndex(e => String(e.id) === String(elementId));
+    const findBranchEl = (els) => {
+      for (const e of (els || [])) {
+        if (String(e.id) === String(branchId)) return e;
+        if (e.type === 'BRANCH') {
+          for (const b of (e.branches || [])) {
+            const found = findBranchEl(b);
+            if (found) return found;
+          }
+        }
+      }
+      return null;
+    };
+    const branchEl = findBranchEl(rung?.elements || []);
+    const arr = (branchEl?.branches || [])[targetPath] || [];
+    return arr.findIndex(e => String(e.id) === String(elementId));
+  };
+
+  // Hapus elemen lalu pilih line/zona di SEBELAH KIRI posisi elemen yang dihapus
+  const deleteElementAndSelectLeft = (rungId, elementId, isOutput, branchId = null, targetPath = null) => {
+    if (isOutput) {
+      setRungs(prev => prev.map(r => String(r.id) === String(rungId) ? { ...r, output: null } : r));
+      setSelectedItem({ type: 'append_or_output', rungId });
+      return;
+    }
+    const rung = rungs.find(r => String(r.id) === String(rungId));
+    const leftIndex = rung ? findElementIndexInScope(rung, branchId, targetPath, elementId) : -1;
+    setRungs(prev => prev.map(r => String(r.id) === String(rungId) ? { ...r, elements: removeElementRecursive(r.elements || [], elementId) } : r));
+    setSelectedItem({ type: 'zone', rungId, index: leftIndex >= 0 ? leftIndex : 0, branchId, targetPath });
+  };
+
   const insertElementRecursive = (elements, targetBranchId, targetPathIndex, insertIndex, newElement) => {
     if (!targetBranchId) {
       const updated = [...(elements || [])];
-      updated.splice(insertIndex, 0, newElement);
+      if (Array.isArray(newElement)) updated.splice(insertIndex, 0, ...newElement);
+      else updated.splice(insertIndex, 0, newElement);
       return updated;
     }
     return (elements || []).map(el => {
@@ -123,7 +252,8 @@ const LadderWorkspace = () => {
         const updatedBranches = (el.branches || []).map((branch, idx) => {
           if (String(idx) === String(targetPathIndex)) {
             const updatedBranch = [...(branch || [])];
-            updatedBranch.splice(insertIndex, 0, newElement);
+            if (Array.isArray(newElement)) updatedBranch.splice(insertIndex, 0, ...newElement);
+            else updatedBranch.splice(insertIndex, 0, newElement);
             return updatedBranch;
           }
           return branch;
@@ -238,10 +368,6 @@ const LadderWorkspace = () => {
   };
 
   const wrapWithBranch = (rungId, elementId, containingBranchId = null) => {
-    if (containingBranchId) {
-      addBranchPath(rungId, containingBranchId);
-      return;
-    }
     const newBranchId = generateUniqueId('branch');
     setRungs(prev => {
       const cloned = deepClone(prev);
@@ -316,39 +442,77 @@ const LadderWorkspace = () => {
       return [...previous, newRung];
     });
     setTimeout(() => {
-      setSelectedItem({ type: 'zone', rungId, index: 0, branchId: null, targetPath: null });
+      setSelectedItem({ type: 'append_or_output', rungId, isEditing: false });
+      setSelectedElements({ rungId: null, ids: [] });
+      setSelectedRungs([]);
       if (workspaceContainerRef.current) workspaceContainerRef.current.focus();
     }, 50);
   };
 
   const removeRung = (rungId) => setRungs(rungs.filter(r => String(r.id) !== String(rungId)));
-  const pasteRung = () => {
-    if (!clipboard || clipboard.type !== 'rungs') return;
-    const generateNewIds = (elements) => (elements || []).map(el => {
-      if (el.type === 'BRANCH') return { ...el, id: generateUniqueId('branch'), branches: (el.branches || []).map(b => generateNewIds(b || [])) };
-      return { ...el, id: generateUniqueId('el') };
-    });
-    
-    const newRungs = clipboard.data.map(rung => ({
-      id: generateUniqueId('rung'),
-      elements: generateNewIds(rung.elements || []),
-      output: rung.output ? { ...rung.output, id: generateUniqueId('out') } : null
-    }));
-    
-    setRungs(prev => {
-      const next = [...prev];
-      let insertIndex = next.length;
-      if (selectedItem && selectedItem.rungId) {
-        const idx = next.findIndex(r => String(r.id) === String(selectedItem.rungId));
-        if (idx !== -1) insertIndex = idx + 1;
-      } else if (selectedRungs.length > 0) {
-        const lastRungId = selectedRungs[selectedRungs.length - 1];
-        const idx = next.findIndex(r => String(r.id) === String(lastRungId));
-        if (idx !== -1) insertIndex = idx + 1;
-      }
-      next.splice(insertIndex, 0, ...newRungs);
-      return next;
-    });
+  
+  const generateNewIds = (elements) => (elements || []).map(el => {
+    if (el.type === 'BRANCH') return { ...el, id: generateUniqueId('branch'), branches: (el.branches || []).map(b => generateNewIds(b || [])) };
+    return { ...el, id: generateUniqueId('el') };
+  });
+
+  const pasteClipboard = () => {
+    if (!clipboard || !clipboard.data) return;
+
+    if (clipboard.type === 'rungs') {
+      const newRungs = clipboard.data.map(rung => ({
+        id: generateUniqueId('rung'),
+        elements: generateNewIds(rung.elements || []),
+        output: rung.output ? { ...rung.output, id: generateUniqueId('out') } : null
+      }));
+      
+      setRungs(prev => {
+        const next = [...prev];
+        let insertIndex = next.length;
+        if (selectedItem && selectedItem.rungId) {
+          const idx = next.findIndex(r => String(r.id) === String(selectedItem.rungId));
+          if (idx !== -1) insertIndex = idx + 1;
+        } else if (selectedRungs.length > 0) {
+          const lastRungId = selectedRungs[selectedRungs.length - 1];
+          const idx = next.findIndex(r => String(r.id) === String(lastRungId));
+          if (idx !== -1) insertIndex = idx + 1;
+        }
+        next.splice(insertIndex, 0, ...newRungs);
+        return next;
+      });
+    } else if (clipboard.type === 'elements') {
+      if (!selectedItem || !selectedItem.rungId) return;
+      const newElements = generateNewIds(clipboard.data);
+      
+      setRungs(prev => {
+        const cloned = deepClone(prev);
+        return cloned.map(r => {
+          if (String(r.id) === String(selectedItem.rungId)) {
+            let insertIdx = 0;
+            if (selectedItem.type === 'zone') insertIdx = selectedItem.index;
+            else if (selectedItem.type === 'append_or_output') insertIdx = (r.elements || []).length;
+            
+            const inputs = [];
+            let pastedOutput = null;
+            
+            newElements.forEach(el => {
+               if (el.group === 'output' || ['COIL', 'SET', 'RESET'].includes(el.type)) {
+                  pastedOutput = el; 
+               } else {
+                  inputs.push(el);
+               }
+            });
+            
+            return {
+              ...r,
+              elements: insertElementRecursive(r.elements || [], selectedItem.branchId, selectedItem.targetPath, insertIdx, inputs),
+              output: pastedOutput || r.output 
+            };
+          }
+          return r;
+        });
+      });
+    }
   };
 
   const isSameSelection = (a, b) => {
@@ -409,12 +573,81 @@ const LadderWorkspace = () => {
       if (instructionMenu) return;
 
       if (e.ctrlKey) {
-        if (e.key === 'c' || e.key === 'x') {
-           if (selectedRungs.length > 0) {
+        if (e.key.toLowerCase() === 'a') {
+          e.preventDefault();
+          
+          if (selectedItem && (selectedItem.type === 'element' || selectedItem.type === 'zone' || selectedItem.type === 'append_or_output')) {
+             const targetRung = rungs.find(r => r.id === selectedItem.rungId);
+             if (targetRung) {
+                const allElementIds = [];
+                const extractIds = (els) => els.forEach(el => {
+                   allElementIds.push(el.id);
+                   if (el.type === 'BRANCH') extractIds(el.branches.flat());
+                });
+                extractIds(targetRung.elements || []);
+                if (targetRung.output) allElementIds.push(targetRung.output.id);
+                setSelectedElements({ rungId: targetRung.id, ids: allElementIds });
+             }
+          } else {
+             setSelectedRungs(rungs.map(r => r.id));
+             setSelectedElements({ rungId: null, ids: [] });
+          }
+          return;
+        }
+
+        if (e.key.toLowerCase() === 'z') { 
+          e.preventDefault(); 
+          if (e.shiftKey) redo(); else undo(); 
+          return; 
+        }
+        if (e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
+
+        if (e.key.toLowerCase() === 'c' || e.key.toLowerCase() === 'x') {
+           let idsToCopy = [...selectedElements.ids];
+           let targetRungId = selectedElements.rungId;
+
+           if (idsToCopy.length === 0 && selectedItem && selectedItem.type === 'element') {
+             idsToCopy = [selectedItem.elementId];
+             targetRungId = selectedItem.rungId;
+           }
+
+           if (idsToCopy.length > 0) {
+             e.preventDefault();
+             const rungObj = rungs.find(r => String(r.id) === String(targetRungId));
+             if (rungObj) {
+               const filterExtracted = (els) => els.filter(el => idsToCopy.includes(el.id)).map(el => {
+                 if (el.type === 'BRANCH') return { ...el, branches: el.branches.map(b => filterExtracted(b)) };
+                 return el;
+               });
+               
+               let copiedElements = filterExtracted(rungObj.elements || []);
+               if (rungObj.output && idsToCopy.includes(rungObj.output.id)) {
+                 copiedElements.push(rungObj.output);
+               }
+               
+               setClipboard({ type: 'elements', data: deepClone(copiedElements) });
+
+               if (e.key.toLowerCase() === 'x') {
+                 setRungs(prev => prev.map(r => {
+                   if (String(r.id) === String(targetRungId)) {
+                     let newRung = { ...r };
+                     idsToCopy.forEach(id => {
+                       if (newRung.output && newRung.output.id === id) newRung.output = null;
+                       newRung.elements = removeElementRecursive(newRung.elements || [], id);
+                     });
+                     return newRung;
+                   }
+                   return r;
+                 }));
+                 setSelectedElements({ rungId: null, ids: [] });
+                 setSelectedItem(null);
+               }
+             }
+           } else if (selectedRungs.length > 0) {
              e.preventDefault();
              const copiedRungs = rungs.filter(r => selectedRungs.includes(r.id));
              setClipboard({ type: 'rungs', data: deepClone(copiedRungs) });
-             if (e.key === 'x') {
+             if (e.key.toLowerCase() === 'x') {
                setRungs(prev => prev.filter(r => !selectedRungs.includes(r.id)));
                setSelectedRungs([]);
                setSelectedItem(null);
@@ -422,45 +655,61 @@ const LadderWorkspace = () => {
            }
            return;
         }
-        if (e.key === 'v') {
+
+        if (e.key.toLowerCase() === 'v') {
            e.preventDefault();
-           pasteRung();
+           pasteClipboard();
            return;
         }
       }
 
       if (e.key.toLowerCase() === 'r') { e.preventDefault(); addRung(); return; }
 
-      // Handle Delete for Block Selection
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedRungs.length > 0) {
-        e.preventDefault();
-        setRungs(prev => prev.filter(r => !selectedRungs.includes(r.id)));
-        setSelectedRungs([]);
-        return;
+      if ((e.key === 'Delete' || e.key === 'Backspace')) {
+        if (selectedElements.ids.length > 0) {
+          e.preventDefault();
+          setRungs(prev => prev.map(r => {
+            if (r.id === selectedElements.rungId) {
+              let newRung = { ...r };
+              selectedElements.ids.forEach(id => {
+                if (newRung.output && newRung.output.id === id) newRung.output = null;
+                newRung.elements = removeElementRecursive(newRung.elements || [], id);
+              });
+              return newRung;
+            }
+            return r;
+          }));
+          setSelectedElements({ rungId: null, ids: [] });
+          setSelectedItem(null);
+          return;
+        } else if (selectedRungs.length > 0) {
+          e.preventDefault();
+          setRungs(prev => prev.filter(r => !selectedRungs.includes(r.id)));
+          setSelectedRungs([]);
+          setSelectedItem(null);
+          return;
+        }
       }
 
       if (!selectedItem) return;
-
-      const { type, rungId, elementId, index, targetPath, branchId, isOutput } = selectedItem;
+      const { type, rungId, index, branchId, targetPath, elementId, isOutput } = selectedItem;
 
       if ((e.key === 'Delete' || e.key === 'Backspace') && type === 'element') {
         e.preventDefault();
-        setRungs(prev => {
-          const cloned = deepClone(prev);
-          return cloned.map(r => {
-            if (String(r.id) === String(rungId)) {
-              if (isOutput || String(elementId) === 'output') return { ...r, output: null };
-              return { ...r, elements: removeElementRecursive(r.elements || [], elementId) };
-            }
-            return r;
-          });
-        });
+        deleteElementAndSelectLeft(rungId, elementId, isOutput, branchId, targetPath);
+        return;
+      }
+
+      if ((e.key === 'Delete' || e.key === 'Backspace') && (type === 'append_or_output' || type === 'zone')) {
+        e.preventDefault();
+        removeRung(rungId);
         setSelectedItem(null);
         return;
       }
 
       if (e.key === 'ArrowRight') { e.preventDefault(); moveSelection(1); return; }
       if (e.key === 'ArrowLeft') { e.preventDefault(); moveSelection(-1); return; }
+      
 
       if (type === 'element') {
         if (e.key === 'Enter') {
@@ -473,60 +722,42 @@ const LadderWorkspace = () => {
           setSelectedItem(prev => ({ ...prev, isEditing: true, initialChar: e.key }));
           return;
         }
+        if (e.key.toLowerCase() === 'b' && !isOutput && String(elementId) !== 'output') {
+          e.preventDefault(); wrapWithBranch(rungId, elementId, branchId); return;
+        }
       }
 
       if (type === 'zone' || type === 'append_or_output' || type === 'element') {
         const key = e.key.toLowerCase();
         let typeToInsert = null;
         let groupToInsert = 'input';
-
-        if (type === 'element' && key === 'b' && !isOutput && String(elementId) !== 'output') {
-          e.preventDefault(); wrapWithBranch(rungId, elementId); return;
-        }
-        if (key === 'i') {
-          e.preventDefault(); openInstructionMenu(selectedItem); return;
-        }
-
+        
+        if (key === 'i') { e.preventDefault(); openInstructionMenu(selectedItem); return; }
+        
         if (key === 'c') typeToInsert = 'NO';
         else if (key === 'v' || key === '/') typeToInsert = 'NC';
         else if (key === 'p') typeToInsert = 'P';
         else if (key === 'n') typeToInsert = 'N';
-        else if (key === 'b') typeToInsert = 'BRANCH';
-        else if (key === 'o' || (isOutput && key === 'c')) { typeToInsert = 'COIL'; groupToInsert = 'output'; } 
-        else if (key === 's') { typeToInsert = 'SET'; groupToInsert = 'output'; } 
+        else if (key === 'o') { typeToInsert = 'COIL'; groupToInsert = 'output'; }
+        else if (key === 's') { typeToInsert = 'SET'; groupToInsert = 'output'; }
         else if (key === 'u') { typeToInsert = 'RESET'; groupToInsert = 'output'; }
+        else if (key === 'b') typeToInsert = 'BRANCH';
 
         if (typeToInsert) {
           e.preventDefault();
-          const targetRung = rungs.find(r => String(r.id) === String(rungId));
-          
-          let finalInsertIndex = 0;
-          if (type === 'append_or_output' || groupToInsert === 'output') {
-            finalInsertIndex = (targetRung.elements || []).length;
-          } else if (type === 'zone') {
-            finalInsertIndex = index;
-          } else if (type === 'element') {
-            let currentList = [];
-            if (!branchId) currentList = targetRung.elements || [];
-            else {
-              const findBranch = (els) => {
-                for (let e of els) {
-                  if (String(e.id) === String(branchId)) return e;
-                  if (e.type === 'BRANCH') { const found = findBranch(e.branches.flat()); if (found) return found; }
-                } return null;
-              };
-              const branch = findBranch(targetRung.elements || []);
-              if (branch) currentList = branch.branches[targetPath] || [];
-            }
-            const currentIndex = currentList.findIndex(e => String(e.id) === String(elementId));
-            finalInsertIndex = currentIndex !== -1 ? currentIndex + 1 : 0;
+          const newElementId = generateUniqueId(typeToInsert.toLowerCase());
+          let insertIndex = index;
+          if (type === 'append_or_output') {
+            insertIndex = rungs.find(r => r.id === rungId)?.elements?.length || 0;
+          } else if (type === 'element' && !isOutput) {
+            const rungElements = rungs.find(r => r.id === rungId)?.elements || [];
+            let foundIndex = rungElements.findIndex(el => el.id === elementId);
+            insertIndex = foundIndex !== -1 ? foundIndex + 1 : 0;
           }
 
-          const newElementId = generateUniqueId(typeToInsert.toLowerCase());
           executeMatrixTransaction({
-            sourceRungId: null, sourceId: null, sourceBranchId: null, sourcePath: null,
-            targetRungId: rungId, insertIndex: finalInsertIndex,
-            targetPath, targetBranchId: branchId,
+            sourceRungId: null, sourceId: null,
+            targetRungId: rungId, insertIndex, targetPath, targetBranchId: branchId,
             newType: typeToInsert, newGroup: groupToInsert, newElementId
           });
 
@@ -544,7 +775,74 @@ const LadderWorkspace = () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('plc-move-right', handleCustomMove);
     };
-  }, [selectedItem, rungs, tags, instructionMenu]);
+  }, [selectedItem, selectedRungs, selectedElements, rungs, tags, instructionMenu, clipboard]);
+
+  const handleDragBoxStart = (e, rungId) => {
+    if (e.button !== 0 || e.target.closest('button, input, select, .cursor-pointer, .cursor-grab')) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const startX = e.clientX - rect.left;
+    const startY = e.clientY - rect.top;
+    setDragBox({ startX, startY, currentX: startX, currentY: startY, rungId, rectLeft: rect.left, rectTop: rect.top });
+    setSelectedElements({ rungId: null, ids: [] });
+    setSelectedRungs([]);
+  };
+
+  const handleDragBoxMove = (e, rungId) => {
+    if (!dragBox || dragBox.rungId !== rungId) return;
+    setDragBox(prev => ({
+      ...prev,
+      currentX: e.clientX - prev.rectLeft,
+      currentY: e.clientY - prev.rectTop
+    }));
+  };
+
+  const handleDragBoxEnd = (e, rung) => {
+    if (!dragBox || dragBox.rungId !== rung.id) return;
+    
+    const xMin = Math.min(dragBox.startX, dragBox.currentX);
+    const xMax = Math.max(dragBox.startX, dragBox.currentX);
+    const yMin = Math.min(dragBox.startY, dragBox.currentY);
+    const yMax = Math.max(dragBox.startY, dragBox.currentY);
+    
+    const elementsToSelect = [];
+    
+    const checkIntersection = (elements) => {
+      elements.forEach(el => {
+        const domEl = document.getElementById(`block-${el.id}`);
+        if (domEl) {
+          const elRect = domEl.getBoundingClientRect();
+          const relativeLeft = elRect.left - dragBox.rectLeft;
+          const relativeTop = elRect.top - dragBox.rectTop;
+          const relativeRight = relativeLeft + elRect.width;
+          const relativeBottom = relativeTop + elRect.height;
+          
+          if (xMin < relativeRight && xMax > relativeLeft && yMin < relativeBottom && yMax > relativeTop) {
+            elementsToSelect.push(el.id);
+          }
+        }
+        if (el.type === 'BRANCH') checkIntersection(el.branches.flat());
+      });
+    };
+    
+    checkIntersection(rung.elements || []);
+    if (rung.output) {
+       const domEl = document.getElementById(`block-${rung.output.id}`);
+       if (domEl) {
+          const elRect = domEl.getBoundingClientRect();
+          if (xMin < (elRect.left - dragBox.rectLeft + elRect.width) && xMax > (elRect.left - dragBox.rectLeft) && 
+              yMin < (elRect.top - dragBox.rectTop + elRect.height) && yMax > (elRect.top - dragBox.rectTop)) {
+             elementsToSelect.push(rung.output.id);
+          }
+       }
+    }
+
+    if (elementsToSelect.length > 0) {
+      setSelectedElements({ rungId: rung.id, ids: elementsToSelect });
+      setSelectedItem(null);
+    }
+    
+    setDragBox(null);
+  };
 
   const handleDragStartExisting = (e, sourceRungId, id, type, group, tag, branchId = null, pathIdx = null) => {
     e.dataTransfer.setData('type', type); e.dataTransfer.setData('group', group);
@@ -644,7 +942,12 @@ const LadderWorkspace = () => {
 
     return (
       <div
-        onClick={(e) => { e.stopPropagation(); setSelectedItem({ type: 'zone', rungId, index, branchId, targetPath }); }}
+        onClick={(e) => { 
+          e.stopPropagation(); 
+          setSelectedItem({ type: 'zone', rungId, index, branchId, targetPath });
+          setSelectedElements({ rungId: null, ids: [] });
+          setSelectedRungs([]);
+        }}
         onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); setIsOver(true); }}
         onDragLeave={(e) => { e.preventDefault(); e.stopPropagation(); setIsOver(false); }}
         onDrop={(e) => { setIsOver(false); handleDropInsert(e, rungId, index, targetPath, branchId); }}
@@ -652,7 +955,7 @@ const LadderWorkspace = () => {
           ${(isOver || isSelected) ? 'w-12 mx-1' : 'w-4 mx-0 hover:w-8'}`}
       >
         <div className={`absolute left-0 right-0 h-[2.5px] top-[31px] z-10 transition-colors duration-200 
-          ${isPowered ? 'bg-green-500 shadow-[0_0_5px_#22c55e]' : 'bg-blue-600'}`}></div>
+          ${isPowered ? 'bg-green-500' : 'bg-blue-600'}`}></div>
         
         {(isOver || isSelected) && (
           <div className={`absolute inset-y-2 inset-x-0.5 border-2 border-dashed rounded z-20 transition-all pointer-events-none
@@ -695,7 +998,8 @@ const LadderWorkspace = () => {
     return <svg viewBox="0 0 40 40" className={baseClass}><path d="M 0 20 H 40" /></svg>;
   };
 
-  const PlcBlock = ({ el, rungId, isOutput = false, path = null, branchId = null }) => {
+  const PlcBlock = ({ el, rungId, isOutput = false, path = null, branchId = null, isInputPowered = false }) => {
+    const isColBranched = !!branchId;
     const isBoxInstruction = ['COMPARE', 'MOVE', 'ADD', 'SUB', 'MUL', 'DIV', 'CNT', 'CNTR'].includes(el.type);
     
     const pinDefinitions = {
@@ -705,8 +1009,8 @@ const LadderWorkspace = () => {
       MUL: [['in1', 'IN1'], ['in2', 'IN2'], ['out', 'OUT']],
       DIV: [['in1', 'IN1'], ['in2', 'IN2'], ['out', 'OUT']],
       COMPARE: [['left', 'IN1'], ['operator', 'Operator'], ['right', 'IN2']],
-      CNT: [['tag', 'Tag'], ['pv', 'Target'], ['reset', 'Reset']],
-      CNTR: [['tag', 'Tag'], ['pv', 'Target'], ['down', 'Dwn Trig'], ['reset', 'Reset']]
+      CNT: [['Output', 'Out'], ['pv', 'Target'], ['reset', 'Reset']],
+      CNTR: [['Output', 'Out'], ['down', 'Dwn Trig'], ['pv', 'Target'],  ['reset', 'Reset']]
     };
     const [localTag, setLocalTag] = useState(el.tag || '');
     const [localPins, setLocalPins] = useState(() => Object.fromEntries((pinDefinitions[el.type] || []).map(([key]) => [key, el[key] ?? ''])));
@@ -722,7 +1026,8 @@ const LadderWorkspace = () => {
       const tagType = tags[name]?.type;
       if (requiresBool) return tagType === 'BOOL';
       if (isBoxInstruction && focusedPin) {
-        const pinRequiresBool = (el.type === 'CNT' || el.type === 'CNTR') && focusedPin === 'tag';
+        const pinRequiresBool = (el.type === 'CNT' && (focusedPin === 'Output' || focusedPin === 'reset')) || 
+                                (el.type === 'CNTR' && (focusedPin === 'Output' || focusedPin === 'down' || focusedPin === 'reset'));
         if (pinRequiresBool) return tagType === 'BOOL';
         if (focusedPin === 'operator') return true;
         return ['INT', 'DINT', 'REAL'].includes(tagType);
@@ -737,6 +1042,12 @@ const LadderWorkspace = () => {
     
     const isPowered = powerMap.elements[el.id];
     let isSymbolPowered = isPowered;
+
+    if (['NO', 'NC', 'P', 'N'].includes(el.type)) {
+      isSymbolPowered = el.tag ? Boolean(tags?.[el.tag]?.value) : false;
+    } else if ((el.type === 'SET' || el.type === 'RESET') && el.tag) {
+      isSymbolPowered = isPowered || Boolean(tags?.[el.tag]?.value);
+    }
     
     if ((el.type === 'SET' || el.type === 'RESET') && el.tag) {
       isSymbolPowered = isPowered || Boolean(tags?.[el.tag]?.value);
@@ -744,6 +1055,8 @@ const LadderWorkspace = () => {
 
     const isSelected = selectedItem?.type === 'element' && String(selectedItem?.elementId) === String(el.id);
     const isEditing = isSelected && selectedItem?.isEditing && !isBoxInstruction;
+    
+    const isBlockSelected = selectedElements.ids.includes(el.id);
 
     const filteredTags = useMemo(() => {
       if (!localTag) return possibleTags;
@@ -765,6 +1078,9 @@ const LadderWorkspace = () => {
         if (selectedItem.initialChar) {
           setLocalTag(selectedItem.initialChar);
           setSelectedItem(prev => ({ ...prev, initialChar: null }));
+        } else {
+          // PERBAIKAN 2: Blok teks otomatis saat edit dibuka dari enter/double click
+          inputRef.current.select();
         }
       }
     }, [isEditing, selectedItem?.initialChar]);
@@ -794,22 +1110,28 @@ const LadderWorkspace = () => {
     if (isBoxInstruction) {
       return (
         <div 
+          id={`block-${el.id}`}
           className={`relative group flex flex-col items-stretch min-w-[130px] mx-1 z-20 rounded shadow-sm border-2 bg-white transition-all duration-200 shrink-0 cursor-grab
             ${isIncompleteInstruction(el) ? 'border-red-500 shadow-[0_0_8px_rgba(239,68,68,0.25)]' : isPowered ? 'border-green-500 shadow-[0_0_8px_rgba(34,197,94,0.4)]' : 'border-blue-600'}
-            ${isSelected ? 'ring-2 ring-blue-500 ring-offset-2' : 'hover:border-blue-400'}`}
+            ${isSelected ? 'ring-2 ring-blue-500 ring-offset-2' : ''}
+            ${isBlockSelected ? 'bg-blue-100 ring-2 ring-blue-600' : 'hover:border-blue-400'}`}
           draggable
           onDragStart={(e) => handleDragStartExisting(e, rungId, el.id, el.type, el.group || 'output', el.tag, branchId, path)}
-          onClick={(e) => { e.stopPropagation(); setSelectedItem({ type: 'element', rungId, elementId: el.id, isOutput, branchId, targetPath: path, isEditing: false }); }}
+          onClick={(e) => { 
+            e.stopPropagation(); 
+            setSelectedItem({ type: 'element', rungId, elementId: el.id, isOutput, branchId, targetPath: path, isEditing: false }); 
+            setSelectedElements({ rungId: null, ids: [] });
+            setSelectedRungs([]);
+          }}
         >
           <div className="absolute -top-7 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity z-[60]">
-            {!isOutput && el.type !== 'BRANCH' && (
-              <button onClick={(e) => { e.stopPropagation(); wrapWithBranch(rungId, el.id); }} className="bg-blue-100 text-blue-700 border border-blue-300 rounded px-1.5 py-0.5 text-[10px] font-bold shadow hover:bg-blue-200 cursor-pointer">Branch</button>
+            {!isOutput && el.type !== 'BRANCH' && !isColBranched && (
+              <button onClick={(e) => { e.stopPropagation(); wrapWithBranch(rungId, el.id, branchId); }} className="bg-blue-100 text-blue-700 border border-blue-300 rounded px-1.5 py-0.5 text-[10px] font-bold shadow hover:bg-blue-200 cursor-pointer">Branch</button>
             )}
             <button 
               onClick={(e) => {
                 e.stopPropagation();
-                setRungs(prev => prev.map(r => String(r.id) === String(rungId) ? (isOutput ? { ...r, output: null } : { ...r, elements: removeElementRecursive(r.elements || [], el.id) }) : r));
-                setSelectedItem(null);
+                deleteElementAndSelectLeft(rungId, el.id, isOutput, branchId, path);
               }}
               className="bg-red-100 text-red-700 border border-red-300 rounded px-1.5 py-0.5 text-[10px] font-bold shadow hover:bg-red-200 cursor-pointer"
             >✕</button>
@@ -817,8 +1139,8 @@ const LadderWorkspace = () => {
 
           <div className="text-[11px] font-black text-center bg-slate-100 text-slate-700 py-1 border-b border-slate-200 tracking-wider flex justify-between px-2">
              <span>{el.type === 'COMPARE' ? 'CMP' : el.type}</span>
-             {(el.type === 'CNT' || el.type === 'CNTR') && localPins.tag && (
-               <span className="text-blue-600">CV: {counters?.[localPins.tag] ?? 0}</span>
+             {(el.type === 'CNT' || el.type === 'CNTR') && localPins.Output && (
+               <span className="text-blue-600">CV: {counters?.[localPins.Output]?.cv ?? 0}</span>
              )}
           </div>
 
@@ -846,7 +1168,8 @@ const LadderWorkspace = () => {
               const val = localPins[key] ?? '';
               const isTargetPin = ['target', 'out', 'tag'].includes(key);
               
-              const pinRequiresBool = (el.type === 'CNT' || el.type === 'CNTR') && key === 'tag';
+              const pinRequiresBool = (el.type === 'CNT' && (key === 'Output' || key === 'reset')) || 
+                                      (el.type === 'CNTR' && (key === 'Output' || key === 'down' || key === 'reset'));
               const pinAllowedTypes = pinRequiresBool ? ['BOOL'] : ['INT', 'DINT', 'REAL'];
               const isTypeValid = !tags[val] || pinAllowedTypes.includes(tags[val].type);
               
@@ -864,7 +1187,10 @@ const LadderWorkspace = () => {
                          setLocalPins(current => ({ ...current, [key]: e.target.value }));
                          setDropdownActiveIndex(0);
                        }}
-                       onFocus={() => setFocusedPin(key)}
+                       onFocus={(e) => {
+                         setFocusedPin(key);
+                         e.target.select();
+                       }}
                        onBlur={() => {
                          setTimeout(() => {
                            if (!isCommittingRef.current) {
@@ -935,37 +1261,51 @@ const LadderWorkspace = () => {
 
     return (
       <div 
-        onClick={(e) => { e.stopPropagation(); setSelectedItem({ type: 'element', rungId, elementId: el.id, isOutput, branchId, targetPath: path, isEditing: !el.tag }); }}
+        id={`block-${el.id}`}
+        onClick={(e) => { 
+          e.stopPropagation(); 
+          const now = Date.now();
+          const isManualDoubleClick = lastTagClickRef.current.id === el.id && (now - lastTagClickRef.current.time) < 400;
+          lastTagClickRef.current = { id: el.id, time: now };
+          setSelectedItem({ type: 'element', rungId, elementId: el.id, isOutput, branchId, targetPath: path, isEditing: !el.tag || isManualDoubleClick }); 
+          setSelectedElements({ rungId: null, ids: [] });
+          setSelectedRungs([]);
+        }}
         draggable
         onDragStart={(e) => handleDragStartExisting(e, rungId, isOutput ? 'output' : el.id, el.type, el.group || 'output', el.tag, branchId, path)}
-        className={`relative group flex flex-col items-center justify-center h-16 cursor-grab transition-all duration-150 shrink-0 px-1 ${isEditing ? 'z-[100]' : 'z-20'}
-          ${isSelected ? 'ring-2 ring-blue-500 ring-offset-4 rounded-md bg-blue-50/40 scale-105' : 'hover:scale-102'}`}
+        className={`relative group flex flex-col items-center justify-center cursor-grab transition-all duration-150 shrink-0 px-1 ${isEditing ? 'z-[100]' : 'z-20'} ${isColBranched ? 'h-[84px] pb-5' : 'h-16'}
+          ${isSelected ? 'ring-2 ring-blue-500 ring-offset-4 rounded-md bg-blue-50/40 scale-105' : ''}
+          ${isBlockSelected ? 'ring-2 ring-blue-600 rounded-md bg-blue-100' : 'hover:scale-102'}`}
       >
+        {/* Left Wire Extension */}
+        <div className={`absolute top-[31px] left-0 h-[2.5px] ${isInputPowered ? 'bg-green-500' : 'bg-blue-600'} -z-10`} style={{ right: isBoxInstruction ? '50%' : 'calc(50% + 20px)' }} />
+        {/* Right Wire Extension */}
+        <div className={`absolute top-[31px] right-0 h-[2.5px] ${isSymbolPowered ? 'bg-green-500' : 'bg-blue-600'} -z-10`} style={{ left: isBoxInstruction ? '50%' : 'calc(50% + 20px)' }} />
+
         <div className="absolute -top-7 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity z-[60]">
-          {!isOutput && el.type !== 'BRANCH' && (
+          {!isOutput && el.type !== 'BRANCH' && !isColBranched && (
             <button 
-              onClick={(e) => { e.stopPropagation(); wrapWithBranch(rungId, el.id); }}
+              onClick={(e) => { e.stopPropagation(); wrapWithBranch(rungId, el.id, branchId); }}
               className="bg-blue-100 text-blue-700 border border-blue-300 rounded px-1.5 py-0.5 text-[10px] font-bold shadow hover:bg-blue-200 cursor-pointer"
             >Branch</button>
           )}
           <button 
             onClick={(e) => {
               e.stopPropagation();
-              setRungs(prev => {
-                const cloned = deepClone(prev);
-                return cloned.map(r => {
-                  if (String(r.id) === String(rungId)) {
-                    if (isOutput) return { ...r, output: null };
-                    return { ...r, elements: removeElementRecursive(r.elements || [], el.id) };
-                  }
-                  return r;
-                });
-              });
-              setSelectedItem(null);
+              deleteElementAndSelectLeft(rungId, el.id, isOutput, branchId, path);
             }}
             className="bg-red-100 text-red-700 border border-red-300 rounded px-1.5 py-0.5 text-[10px] font-bold shadow hover:bg-red-200 cursor-pointer"
           >✕</button>
         </div>
+        {isColBranched && el.type !== 'BRANCH' && !isOutput && (
+          <button 
+            onClick={(e) => { e.stopPropagation(); wrapWithBranch(rungId, el.id, branchId); }} 
+            className="absolute bottom-0 left-1/2 -translate-x-1/2 w-5 h-5 bg-blue-50 text-blue-600 rounded-full border border-blue-300 flex items-center justify-center text-[14px] leading-none font-bold shadow-sm hover:bg-blue-200 z-[60] opacity-0 group-hover:opacity-100 cursor-pointer"
+            title="Tambah branch pada kontak ini"
+          >
+            <span className="-mt-[1px]">+</span>
+          </button>
+        )}
 
         <PlcSymbol type={el.type} isPowered={isSymbolPowered} />
 
@@ -1023,7 +1363,7 @@ const LadderWorkspace = () => {
                       isCommittingRef.current = true;
                       setLocalTag(t);
                       commitTag(t);
-                      setSelectedItem(null);
+                      setSelectedItem(prev => (prev ? { ...prev, isEditing: false } : null)); 
                       setTimeout(() => isCommittingRef.current = false, 200);
                       setTimeout(() => window.dispatchEvent(new CustomEvent('plc-move-right')), 50);
                     }}
@@ -1059,22 +1399,31 @@ const LadderWorkspace = () => {
     );
   };
 
-  const BranchBlock = ({ el, rungId }) => {
+  const BranchBlock = ({ el, rungId, isFirst = false, isNested = false, isFirstInPath = false, isLastInPath = false, mergeRight = false }) => {
     const isInputPowered = powerMap.branchIn[el.id];
     const isOutputPowered = powerMap.elements[el.id];
     const branches = el.branches || [[], []];
+    const pathCount = branches.length;
+    const maxElementsInPath = Math.max(...branches.map(p => (p || []).length), 0);
+    const isSingleColumn = maxElementsInPath <= 1;
     
     return (
       <div 
-        onClick={(e) => { e.stopPropagation(); setSelectedItem({ type: 'element', rungId, elementId: el.id, isOutput: false }); }}
-        className={`relative flex flex-col items-stretch group/branch min-w-[60px] mr-1 py-0 my-0 cursor-pointer rounded-lg border-0 transition-all
+        id={`block-${el.id}`}
+        onClick={(e) => { 
+          e.stopPropagation(); 
+          setSelectedItem({ type: 'element', rungId, elementId: el.id, isOutput: false }); 
+          setSelectedElements({ rungId: null, ids: [] });
+          setSelectedRungs([]);
+        }}
+        className={`relative flex flex-col group/branch py-0 my-0 cursor-pointer rounded-lg border-0 transition-all ${isNested && isFirstInPath ? '-ml-4' : ''} ${mergeRight ? '-mr-4' : ''} ${isNested && isLastInPath ? 'flex-1' : ''} ${!isSingleColumn ? 'pb-5' : ''}
           ${selectedItem?.elementId === el.id ? 'ring-2 ring-dashed ring-blue-400 bg-blue-50/20' : ''}`}
+        style={{ minWidth: '60px' }}
       >
-        <div className={`absolute left-[6px] top-[31px] bottom-[31px] w-[2.5px] z-0 transition-colors ${isInputPowered ? 'bg-green-500 shadow-[0_0_5px_#22c55e]' : 'bg-blue-600'}`}></div>
-        <div className={`absolute right-[6px] top-[31px] bottom-[31px] w-[2.5px] z-0 transition-colors ${isOutputPowered ? 'bg-green-500 shadow-[0_0_5px_#22c55e]' : 'bg-blue-600'}`}></div>
-
         {branches.map((branchPath, bIdx) => {
           const isPathEditing = selectedItem?.isEditing && selectedItem.type === 'element' && isEditingElementInside(branchPath || [], selectedItem.elementId);
+          const isFirstRow = bIdx === 0;
+          const isLastRow = bIdx === pathCount - 1;
 
           return (
             <div 
@@ -1082,35 +1431,87 @@ const LadderWorkspace = () => {
               onClick={(e) => {
                 e.stopPropagation();
                 setSelectedItem({ type: 'zone', rungId, index: branchPath?.length || 0, branchId: el.id, targetPath: bIdx });
+                setSelectedElements({ rungId: null, ids: [] });
+                setSelectedRungs([]);
               }}
               onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
               onDrop={(e) => { e.preventDefault(); e.stopPropagation(); handleDropInsert(e, rungId, branchPath?.length || 0, bIdx, el.id); }}
-              className={`flex items-start relative min-h-[64px] min-w-max px-[6px] ${bIdx === 0 ? 'mt-0' : 'mt-4'} ${isPathEditing ? 'z-[9999]' : 'z-20'}`}
+              className={`flex items-start relative min-h-[64px] ${isPathEditing ? 'z-[9999]' : 'z-20'}`}
+              style={{ marginTop: isFirstRow ? 0 : '16px' }}
             >
               <button 
                 onClick={(e) => { e.stopPropagation(); removeBranchPath(rungId, el.id, bIdx); }}
                 className="absolute left-[-16px] top-[24px] bg-red-100 text-red-700 border border-red-300 rounded-full w-3.5 h-3.5 text-[8px] font-bold opacity-0 group-hover/branch:opacity-100 flex items-center justify-center shadow z-50 cursor-pointer"
               >-</button>
 
-              <div className={`absolute left-[6px] right-[6px] h-[2.5px] top-[31px] z-0 transition-colors ${isInputPowered ? 'bg-green-500' : 'bg-blue-600'}`}></div>
+              {/* LEFT VERTICAL LINE - only if NOT isFirst (isFirst takes from source/parent) */}
+              {!isFirst && (
+                <div 
+                  className={`absolute left-0 w-[2.5px] -translate-x-1/2 z-0 transition-colors ${isInputPowered ? 'bg-green-500' : 'bg-blue-600'}`}
+                  style={{
+                    top: isFirstRow ? '31px' : '0',
+                    bottom: isLastRow ? 'auto' : '-16px',
+                    height: isLastRow ? '31px' : undefined,
+                  }}
+                ></div>
+              )}
+
+              {/* RIGHT VERTICAL LINE - always present */}
+              <div 
+                className={`absolute right-0 w-[2.5px] translate-x-1/2 z-0 transition-colors ${isOutputPowered ? 'bg-green-500' : 'bg-blue-600'}`}
+                style={{
+                  top: isFirstRow ? '31px' : '0',
+                  bottom: isLastRow ? 'auto' : '-16px',
+                  height: isLastRow ? '31px' : undefined,
+                }}
+              ></div>
+
+              {/* Initial wire from power rail to branch */}
+              {isFirst && (
+                <div className={`absolute top-[31px] left-[-34px] w-[34px] h-[2.5px] ${isInputPowered ? 'bg-green-500' : 'bg-blue-600'} z-0`} />
+              )}
+
+              <InsertZone rungId={rungId} index={0} targetPath={bIdx} branchId={el.id} isPowered={isInputPowered} />
               
-              <InsertZone rungId={rungId} index={0} targetPath={bIdx} branchId={el.id} />
-              
-              {(branchPath || []).map((child, i) => (
-                <React.Fragment key={child.id}>
-                  {child.type === 'BRANCH' ? <BranchBlock el={child} rungId={rungId} /> : <PlcBlock el={child} rungId={rungId} path={bIdx} branchId={el.id} />}
-                  <InsertZone rungId={rungId} index={i + 1} targetPath={bIdx} branchId={el.id} />
-                </React.Fragment>
-              ))}
+              {(branchPath || []).map((child, i) => {
+                const isFirstInPath = i === 0;
+                const isLastInPath = i === branchPath.length - 1;
+                const nextElement = isLastInPath ? null : branchPath[i + 1];
+                const shouldMergeRight = isLastInPath || (nextElement && nextElement.type === 'BRANCH');
+                const inputPower = i === 0 ? isInputPowered : powerMap.elements[branchPath[i - 1].id];
+
+                return (
+                  <React.Fragment key={child.id}>
+                    {child.type === 'BRANCH' ? 
+                      <BranchBlock el={child} rungId={rungId} isFirst={isFirst && isFirstInPath} isNested={true} isFirstInPath={isFirstInPath} isLastInPath={isLastInPath} mergeRight={shouldMergeRight} /> : 
+                      <PlcBlock el={child} rungId={rungId} path={bIdx} branchId={el.id} isInputPowered={inputPower} />
+                    }
+                    <InsertZone rungId={rungId} index={i + 1} targetPath={bIdx} branchId={el.id} isPowered={powerMap.elements[child.id]} />
+                  </React.Fragment>
+                );
+              })}
+
+              {/* Filler wire for empty paths or shorter paths */}
+              {(!branchPath || branchPath.length === 0 || branchPath[branchPath.length - 1].type !== 'BRANCH') && (
+                <div className="flex-1 relative h-[64px] min-w-0">
+                  <div className={`absolute left-0 right-0 top-[31px] h-[2.5px] z-0 transition-colors ${
+                    (branchPath && branchPath.length > 0 ? powerMap.elements[branchPath[branchPath.length - 1].id] : isInputPowered)
+                      ? 'bg-green-500'
+                      : 'bg-blue-600'
+                  }`}></div>
+                </div>
+              )}
             </div>
           );
         })}
 
-        <button 
-          onClick={(e) => { e.stopPropagation(); addBranchPath(rungId, el.id); }}
-          className="absolute -bottom-3 left-1/2 transform -translate-x-1/2 bg-blue-100 text-blue-700 border border-blue-400 rounded-full w-5 h-5 text-[14px] font-bold flex items-center justify-center shadow z-50 cursor-pointer hover:bg-blue-200 hover:scale-110 transition-transform"
-          title="Tambah Jalur Paralel Baru"
-        >+</button>
+        {!isSingleColumn && (
+          <button 
+            onClick={(e) => { e.stopPropagation(); addBranchPath(rungId, el.id); }}
+            className="absolute -bottom-3 left-1/2 transform -translate-x-1/2 bg-white text-blue-600 rounded-full w-6 h-6 border-2 border-blue-400 font-bold flex items-center justify-center shadow z-50 cursor-pointer hover:bg-blue-200 hover:scale-110 transition-transform"
+            title="Tambah Jalur Paralel Baru"
+          ><span className="-mt-[1px] text-[16px] leading-none">+</span></button>
+        )}
       </div>
     );
   };
@@ -1121,7 +1522,12 @@ const LadderWorkspace = () => {
 
     return (
       <div
-        onClick={(e) => { e.stopPropagation(); setSelectedItem({ type: 'append_or_output', rungId: rung.id }); }}
+        onClick={(e) => { 
+          e.stopPropagation(); 
+          setSelectedItem({ type: 'append_or_output', rungId: rung.id }); 
+          setSelectedElements({ rungId: null, ids: [] });
+          setSelectedRungs([]);
+        }}
         onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); setIsOver(true); }}
         onDragLeave={(e) => { e.preventDefault(); e.stopPropagation(); setIsOver(false); }}
         onDrop={(e) => {
@@ -1146,7 +1552,7 @@ const LadderWorkspace = () => {
         className={`flex-1 min-w-[150px] z-10 h-16 flex items-center relative cursor-pointer transition-all duration-200
           ${isSelected ? 'bg-blue-50/40' : ''} ${isOver ? 'bg-blue-100/50' : ''}`}
       >
-        <div className={`absolute left-0 right-0 h-[2.5px] top-[31px] z-10 transition-colors duration-200 ${isEndPowered ? 'bg-green-500 shadow-[0_0_5px_#22c55e]' : 'bg-blue-600'}`}></div>
+        <div className={`absolute left-0 right-0 h-[2.5px] top-[31px] z-10 transition-colors duration-200 ${isEndPowered ? 'bg-green-500' : 'bg-blue-600'}`}></div>
         {(isOver || isSelected) && (
           <div className="absolute inset-y-2 inset-x-2 border-2 border-dashed border-blue-500 bg-blue-100/30 rounded z-20 pointer-events-none"></div>
         )}
@@ -1162,10 +1568,10 @@ const LadderWorkspace = () => {
         <div className="flex justify-between items-center p-3 bg-slate-50 border-b border-slate-200 sticky top-0 left-0 right-0 z-[100] shadow-sm">
           <div className="flex flex-col">
             <h2 className="font-bold text-slate-800 text-sm uppercase tracking-wide">WORKSPACE</h2>
-            <p className="text-[10px] text-slate-500 mt-0.5">Hotkeys: [C] NO | [V] NC | [P] P-Trig | [N] N-Trig | [O] Coil | [S] SET | [U] RESET | [B] Branch | [I] Insert | [R] New Rung</p>
+            <p className="text-[10px] text-slate-500 mt-0.5">Hotkeys: [C] NO | [V] NC | [P] P-Trig | [N] N-Trig | [O] Coil | [S] SET | [U] RESET | [B] Branch | [Ctrl+A] Seluruh Rung | [Ctrl+Z/Y] Undo/Redo</p>
           </div>
           <div className="flex gap-2">
-            {clipboard?.type === 'rungs' && <button onClick={pasteRung} className="px-3 py-1.5 bg-slate-200 text-slate-700 rounded text-xs font-bold hover:bg-slate-300 transition-colors">Paste Rungs ({clipboard.data.length})</button>}
+            {clipboard?.type && <button onClick={pasteClipboard} className="px-3 py-1.5 bg-slate-200 text-slate-700 rounded text-xs font-bold hover:bg-slate-300 transition-colors">Paste {clipboard.type} ({clipboard.data.length})</button>}
             <button onClick={(e) => { e.currentTarget.blur(); addRung(); }} className="px-3 py-1.5 bg-blue-600 text-white rounded text-xs font-bold shadow-sm hover:bg-blue-700 transition-colors">+ Add Rung</button>
           </div>
         </div>
@@ -1177,6 +1583,7 @@ const LadderWorkspace = () => {
             const railColorLeft = hasCoilError ? 'bg-red-500 shadow-[2px_0_5px_#ef4444]' : 'bg-green-500 shadow-[2px_0_5px_#22c55e]';
             const railColorRight = hasCoilError ? 'bg-red-500 shadow-[-2px_0_5px_#ef4444]' : 'bg-blue-500 shadow-[-2px_0_5px_#3b82f6]';
             const hasIncomplete = rungHasIncompleteComponent(rung);
+            const isActiveRung = String(selectedItem?.rungId) === String(rung.id) || selectedRungs.includes(rung.id) || selectedElements.rungId === rung.id;
 
             return (
               <div
@@ -1189,7 +1596,9 @@ const LadderWorkspace = () => {
                 }}
                 onDragLeave={() => setRungDropId(current => String(current) === String(rung.id) ? null : current)}
                 onDrop={(e) => handleRungDrop(e, rung.id)}
-                className={`w-full flex flex-col relative min-h-[140px] bg-white border shadow-sm rounded-lg transition-all duration-200
+                
+                className={`w-full flex flex-col relative min-h-[140px] bg-white border shadow-sm rounded-lg transition-all duration-200 focus-within:z-[150]
+                  ${isActiveRung ? 'z-[50]' : 'z-10'}
                   ${String(rungDropId) === String(rung.id) ? 'border-blue-500 -translate-y-1 ring-2 ring-blue-200' : selectedRungs.includes(rung.id) ? 'border-blue-400 ring-2 ring-blue-300/50' : hasIncomplete ? 'border-red-300' : 'border-slate-200'}
                   ${String(movedRungId) === String(rung.id) ? 'animate-pulse' : ''}`}
               >
@@ -1202,6 +1611,7 @@ const LadderWorkspace = () => {
                          setSelectedRungs([rung.id]);
                          setSelectedItem({ type: 'append_or_output', rungId: rung.id });
                        }
+                       setSelectedElements({ rungId: null, ids: [] });
                      }}
                 >
                   <div className="flex items-center gap-2">
@@ -1228,26 +1638,55 @@ const LadderWorkspace = () => {
                   </div>
                 </div>
 
-                <div className="flex-1 relative flex overflow-visible min-h-[120px] py-8">
+                <div 
+                  className="flex-1 relative flex overflow-visible min-h-[120px] py-8 select-none"
+                  onMouseDown={(e) => handleDragBoxStart(e, rung.id)}
+                  onMouseMove={(e) => handleDragBoxMove(e, rung.id)}
+                  onMouseUp={(e) => handleDragBoxEnd(e, rung)}
+                  onMouseLeave={(e) => handleDragBoxEnd(e, rung)}
+                >
+                  {/* Kotak Drag Visual */}
+                  {dragBox && dragBox.rungId === rung.id && (
+                    <div 
+                      className="absolute bg-blue-500/20 border border-blue-500 z-[200] pointer-events-none"
+                      style={{
+                        left: Math.min(dragBox.startX, dragBox.currentX),
+                        top: Math.min(dragBox.startY, dragBox.currentY),
+                        width: Math.abs(dragBox.currentX - dragBox.startX),
+                        height: Math.abs(dragBox.currentY - dragBox.startY)
+                      }}
+                    />
+                  )}
+
                   <div className={`w-[3px] sticky left-0 z-20 transition-colors duration-300 ${railColorLeft}`}></div>
 
                   <div className="flex-1 flex items-start pl-4 pr-8 relative min-w-max">
                     <div className="absolute left-0 right-0 h-[2.5px] bg-blue-600 z-0 top-[31px] pointer-events-none"></div>
 
-                    <div className="flex items-start z-10 min-w-max bg-transparent">
-                      {(rung.elements || []).map((el, i) => (
-                        <React.Fragment key={el.id}>
-                          {i === 0 && <InsertZone rungId={rung.id} index={0} />}
-                          {el.type === 'BRANCH' ? <BranchBlock el={el} rungId={rung.id} /> : <PlcBlock el={el} rungId={rung.id} path={null} branchId={null} />}
-                          <InsertZone rungId={rung.id} index={i + 1} />
-                        </React.Fragment>
-                      ))}
+                    <div className="flex items-start z-10 min-w-max bg-transparent pointer-events-none *:pointer-events-auto">
+                      {(rung.elements || []).map((el, i) => {
+                        const isInputPowered = i === 0 ? rung.isPowered : powerMap.elements[rung.elements[i - 1].id];
+                        const nextElement = i === rung.elements.length - 1 ? null : rung.elements[i + 1];
+                        const shouldMergeRight = nextElement && nextElement.type === 'BRANCH';
+                        return (
+                          <React.Fragment key={el.id}>
+                            {i === 0 && <InsertZone rungId={rung.id} index={0} isPowered={rung.isPowered} />}
+                            {el.type === 'BRANCH' ? 
+                              <BranchBlock el={el} rungId={rung.id} isFirst={i === 0} isNested={false} mergeRight={shouldMergeRight} /> : 
+                              <PlcBlock el={el} rungId={rung.id} isInputPowered={isInputPowered} />
+                            }
+                            <InsertZone rungId={rung.id} index={i + 1} isPowered={powerMap.elements[el.id]} />
+                          </React.Fragment>
+                        );
+                      })}
                     </div>
 
-                    <SmartEndWireZone rung={rung} isEndPowered={isEndPowered} />
+                    <div className="pointer-events-auto flex-1 flex">
+                       <SmartEndWireZone rung={rung} isEndPowered={isEndPowered} />
+                    </div>
 
                     {rung.output && (
-                      <div className="z-20 bg-transparent px-2 sticky right-2 flex items-start">
+                      <div className="z-20 bg-transparent px-2 sticky right-2 flex items-start pointer-events-none *:pointer-events-auto">
                         <PlcBlock el={rung.output} rungId={rung.id} isOutput={true} />
                       </div>
                     )}

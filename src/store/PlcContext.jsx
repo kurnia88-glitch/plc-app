@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useEffect, useRef, useState } from 'react';
-import { executeScan } from '../engine/solver'; // Sesuaikan lokasi impor jika beda path!
+import { executeScan } from '../engine/solver'; // Pastikan path ini sesuai dengan lokasimu!
 
 export const PlcContext = createContext();
 
@@ -9,6 +9,7 @@ const defaultValueFor = (type) => {
   return 0;
 };
 
+// Helper untuk mencegah render ulang berlebih jika state PLC tidak berubah
 const structurallyEqual = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 
 export const PlcProvider = ({ children }) => {
@@ -18,26 +19,81 @@ export const PlcProvider = ({ children }) => {
     LAMP_1: { type: 'BOOL', value: false },
     DATA: { type: 'INT', value: 0 }
   });
+
+  const [widgets, setWidgets] = useState([
+    { id: 1, type: 'PB_NO', tag: '' },
+    { id: 2, type: 'PB_NC', tag: '' },
+    { id: 3, type: 'LAMP', tag: '' }
+  ]);
   
-  const [rungs, setRungs] = useState([{ id: 'rung1', elements: [], output: null }]);
+  // STATE HISTORY BARU UNTUK UNDO/REDO
+  const [history, setHistory] = useState({
+    past: [],
+    present: [{ id: 'rung1', elements: [], output: null }],
+    future: []
+  });
+
   const [powerMap, setPowerMap] = useState({ elements: {}, wires: {}, outputs: {}, branchIn: {} });
-  const [warnings, setWarnings] = useState({ missingTags: [], typeMismatches: [], invalidInstructions: [] });
+  const [warnings, setWarnings] = useState({ missingTags: [], invalidInstructions: [], typeMismatches: [] });
   const [counters, setCounters] = useState({});
   
   const scanMemory = useRef({ edges: {}, counters: {} });
 
+  // Referensi rung sekarang selalu mengambil dari present (kondisi saat ini)
+  const rungs = history.present;
+
+  // Modifikasi setRungs untuk merekam histori setiap kali dipanggil
+  const setRungs = useCallback((action) => {
+    setHistory(prev => {
+      const nextRungs = typeof action === 'function' ? action(prev.present) : action;
+      if (structurallyEqual(prev.present, nextRungs)) return prev;
+      
+      const newPast = [...prev.past, prev.present];
+      if (newPast.length > 50) newPast.shift(); // Maksimal 50 langkah undo
+      
+      return {
+        past: newPast,
+        present: nextRungs,
+        future: [] // Reset future jika ada aksi baru
+      };
+    });
+  }, []);
+
+  // FUNGSI UNDO
+  const undo = useCallback(() => {
+    setHistory(prev => {
+      if (prev.past.length === 0) return prev;
+      const newPast = [...prev.past];
+      const newPresent = newPast.pop();
+      return {
+        past: newPast,
+        present: newPresent,
+        future: [prev.present, ...prev.future]
+      };
+    });
+  }, []);
+
+  // FUNGSI REDO
+  const redo = useCallback(() => {
+    setHistory(prev => {
+      if (prev.future.length === 0) return prev;
+      const newFuture = [...prev.future];
+      const newPresent = newFuture.shift();
+      return {
+        past: [...prev.past, prev.present],
+        present: newPresent,
+        future: newFuture
+      };
+    });
+  }, []);
+
   const scan = useCallback(() => {
     setTags(currentTags => {
-      // Panggil solver
       const result = executeScan(rungs, currentTags, scanMemory.current);
-      
-      // Update memory & state penunjang (power/warnings)
       scanMemory.current = result.memory;
       setPowerMap(current => structurallyEqual(current, result.powerMap) ? current : result.powerMap);
       setWarnings(current => structurallyEqual(current, result.warnings) ? current : result.warnings);
-      setCounters(current => structurallyEqual(current, result.memory.counters) ? current : { ...result.memory.counters });
-      
-      // Kembalikan objek tags baru jika ada perubahan
+      setCounters(current => structurallyEqual(current, result.memory.counters) ? current : result.memory.counters);
       return structurallyEqual(currentTags, result.updatedTags) ? currentTags : result.updatedTags;
     });
   }, [rungs]);
@@ -83,11 +139,11 @@ export const PlcProvider = ({ children }) => {
 
   return (
     <PlcContext.Provider value={{
-      tags,
-      counters,
-      addTag, deleteTag, reorderTags, updateTag,
-      rungs, setRungs,
-      powerMap, warnings
+      tags,setTags, addTag, deleteTag, reorderTags, updateTag,
+      rungs, setRungs, 
+      widgets, setWidgets,
+      undo, redo, canUndo: history.past.length > 0,setHistory, canRedo: history.future.length > 0,
+      powerMap, warnings, counters
     }}>
       {children}
     </PlcContext.Provider>

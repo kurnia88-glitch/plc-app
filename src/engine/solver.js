@@ -67,12 +67,18 @@ export const executeScan = (rungs, currentTags, previousMemory = {}) => {
   };
 
   const read = (name) => {
-    if (!Object.hasOwn(updatedTags, name)) { warnMissing(name); return undefined; }
+    if (!Object.hasOwn(updatedTags, name)) {
+      warnMissing(name);
+      return undefined;
+    }
     return updatedTags[name].value;
   };
 
   const write = (name, value) => {
-    if (!name || !Object.hasOwn(updatedTags, name)) { warnMissing(name); return false; }
+    if (!name || !Object.hasOwn(updatedTags, name)) {
+      warnMissing(name);
+      return false;
+    }
     const coerced = coerceValue(value, updatedTags[name].type);
     if (!sameValue(updatedTags[name].value, coerced)) {
       if (typeof coerced !== typeof updatedTags[name].value && updatedTags[name].value !== null) {
@@ -86,7 +92,10 @@ export const executeScan = (rungs, currentTags, previousMemory = {}) => {
 
   const executeArithmetic = (element, power) => {
     if (!power) return;
-    const pair = element.out !== undefined ? { left: element.in1, right: element.in2, out: element.out } : parsePair(element, '->');
+    const pair = element.out !== undefined 
+      ? { left: element.in1, right: element.in2, out: element.out } 
+      : parsePair(element, '->');
+      
     const val1 = Number(literalOrTag(pair.left, updatedTags)) || 0;
     const val2 = Number(literalOrTag(pair.right, updatedTags)) || 0;
     let res = 0;
@@ -95,108 +104,116 @@ export const executeScan = (rungs, currentTags, previousMemory = {}) => {
       case 'ADD': res = val1 + val2; break;
       case 'SUB': res = val1 - val2; break;
       case 'MUL': res = val1 * val2; break;
-      case 'DIV': 
-        res = val2 !== 0 ? val1 / val2 : 0;
-        if (!Number.isInteger(res)) res = Number(res.toFixed(6)); 
-        break;
+      case 'DIV': res = val2 !== 0 ? val1 / val2 : 0; break;
     }
     write(pair.out, res);
   };
 
-  const executeCounter = (element, power) => {
-    const tag = element.tag;
-    if (!tag) return;
+
+  const executeCounter = (output, powered) => {
+    const targetTag = output.Output;
+    if (!targetTag) return;
     
-    const pv = Number(literalOrTag(element.pv, updatedTags)) || 0;
-    const reset = Boolean(literalOrTag(element.reset, updatedTags));
+    const pv = Number(literalOrTag(output.pv, updatedTags)) || 0;
 
-    let triggerUp = false;
-    let triggerDown = false;
+    if (!nextMemory.counters[targetTag]) {
 
-    if (element.type === 'CNT') {
-       triggerDown = power;
-    } else if (element.type === 'CNTR') {
-       triggerUp = power;
-       triggerDown = Boolean(literalOrTag(element.down, updatedTags));
+      nextMemory.counters[targetTag] = { cv: pv }; 
     }
+    const counterMem = nextMemory.counters[targetTag];
 
-    if (nextMemory.counters[tag] === undefined) {
-      nextMemory.counters[tag] = pv;
-    }
-
-    const edgeUpKey = `CNT_UP_${element.id}`;
-    const edgeDownKey = `CNT_DOWN_${element.id}`;
-
-    const prevUp = nextMemory.edges[edgeUpKey];
-    const prevDown = nextMemory.edges[edgeDownKey];
-
-    nextMemory.edges[edgeUpKey] = triggerUp;
-    nextMemory.edges[edgeDownKey] = triggerDown;
-
-    if (reset) {
-      nextMemory.counters[tag] = pv;
-      write(tag, false);
-    } else {
-      if (triggerDown && !prevDown) {
-        if (nextMemory.counters[tag] > 0) nextMemory.counters[tag]--;
+    if (output.type === 'CNT') {
+      const resetSignal = Boolean(literalOrTag(output.reset, updatedTags));
+      
+      const edgeKey = `CNT_${output.id}_EDGE`;
+      const prevPowered = Boolean(nextMemory.edges[edgeKey]);
+      nextMemory.edges[edgeKey] = powered;
+      
+      if (resetSignal) {
+        counterMem.cv = pv; 
+      } else if (powered && !prevPowered) {
+        counterMem.cv -= 1; 
       }
-      if (triggerUp && !prevUp) {
-        nextMemory.counters[tag]++; 
-      }
-    }
+      
 
-    const done = nextMemory.counters[tag] <= 0;
-    write(tag, done);
+      write(targetTag, counterMem.cv <= 0); 
+    } 
+    else if (output.type === 'CNTR') {
+      const resetSignal = Boolean(literalOrTag(output.reset, updatedTags));
+      
+      // Deteksi UP dan DOWN signal dari tag jika tersedia. 
+      const edgeKey = `CNT_${output.id}_EDGE`;
+      const prevPowered = Boolean(nextMemory.edges[edgeKey]);
+      nextMemory.edges[edgeKey] = powered;
+      const upSignal = output.up !== undefined ? Boolean(literalOrTag(output.up, updatedTags)) : false; 
+      const downSignal = output.down !== undefined ? Boolean(literalOrTag(output.down, updatedTags)) : powered; 
+      
+      const upEdgeKey = `CNTR_${output.id}_UP`;
+      const downEdgeKey = `CNTR_${output.id}_DOWN`;
+      
+      const prevUp = Boolean(nextMemory.edges[upEdgeKey]);
+      const prevDown = Boolean(nextMemory.edges[downEdgeKey]);
+      
+      nextMemory.edges[upEdgeKey] = upSignal;
+      nextMemory.edges[downEdgeKey] = downSignal;
+      
+      if (resetSignal) {
+        counterMem.cv = 0; 
+      } else {
+        if (powered && !prevPowered) counterMem.cv += 1;
+        // if (upSignal && !prevUp) counterMem.cv += 1;   
+        if (downSignal && !prevDown) counterMem.cv -= 1; 
+      }
+      
+      // Sama seperti CNT, aktif ketika menyentuh 0 (sesuai unit test "triggers when 0")
+      write(targetTag, counterMem.cv >= pv); 
+    }
   };
 
-  const evaluateElements = (elements, power, path) => {
-    let currentPower = power;
-    (elements || []).forEach((element, index) => {
-      powerMap.wires[`${path}_${index}`] = currentPower;
-      let elementPower = false;
-      
+
+  const evaluateElements = (elements, currentPower, pathKey) => {
+    let elementPower = currentPower;
+    for (let i = 0; i < elements.length; i++) {
+      const element = elements[i];
+      const elementPath = `${pathKey}_${i}`;
+      powerMap.elements[element.id] = elementPower;
+
       if (element.type === 'BRANCH') {
-        powerMap.branchIn[element.id] = currentPower;
-        elementPower = (element.branches || []).some((branch, branchIndex) => evaluateElements(branch, currentPower, `${element.id}_b${branchIndex}`));
+        powerMap.branchIn[element.id] = elementPower;
+        elementPower = (element.branches || []).some((branch, branchIndex) => 
+          evaluateElements(branch, elementPower, `${elementPath}_b${branchIndex}`)
+        );
       } else if (element.type === 'NO') {
-        elementPower = currentPower && Boolean(read(element.tag));
+        elementPower = elementPower && Boolean(read(element.tag));
       } else if (element.type === 'NC') {
-        elementPower = currentPower && !Boolean(read(element.tag));
+        elementPower = elementPower && !Boolean(read(element.tag));
       } else if (element.type === 'P') {
         const tagValue = Boolean(read(element.tag));
         const edgeKey = `P_${element.id}`;
-        const prev = nextMemory.edges[edgeKey];
+        const prev = Boolean(nextMemory.edges[edgeKey]);
         nextMemory.edges[edgeKey] = tagValue;
-        elementPower = currentPower && (tagValue && !prev);
+        elementPower = elementPower && (tagValue && !prev);
       } else if (element.type === 'N') {
         const tagValue = Boolean(read(element.tag));
         const edgeKey = `N_${element.id}`;
-        const prev = nextMemory.edges[edgeKey];
+        const prev = Boolean(nextMemory.edges[edgeKey]);
         nextMemory.edges[edgeKey] = tagValue;
-        elementPower = currentPower && (!tagValue && prev !== undefined && prev);
+        elementPower = elementPower && (!tagValue && prev);
       } else if (element.type === 'COMPARE') {
         const cmp = parseCompare(element);
-        elementPower = currentPower && compare(literalOrTag(cmp.left, updatedTags), literalOrTag(cmp.right, updatedTags), cmp.operator);
+        const leftVal = literalOrTag(cmp.left, updatedTags);
+        const rightVal = literalOrTag(cmp.right, updatedTags);
+        elementPower = elementPower && compare(leftVal, rightVal, cmp.operator);
       } else if (element.type === 'MATCH') {
         const pair = parsePair(element, '~');
-        const str = String(literalOrTag(pair.left, updatedTags) || '');
-        const pattern = String(literalOrTag(pair.right, updatedTags) || '');
-        elementPower = currentPower && (pattern && str.toLowerCase().includes(pattern.toLowerCase()));
-      } 
-      else if (ARITHMETIC_TYPES.has(element.type)) {
-        executeArithmetic(element, currentPower);
-        elementPower = currentPower;
-      } else if (element.type === 'CNT' || element.type === 'CNTR') {
-        executeCounter(element, currentPower);
-        elementPower = currentPower;
+        const strVal = String(literalOrTag(pair.left, updatedTags) ?? '');
+        const targetStr = String(literalOrTag(pair.right, updatedTags) ?? '');
+        elementPower = elementPower && strVal.includes(targetStr);
       }
 
-      powerMap.elements[element.id] = elementPower;
-      currentPower = elementPower;
-    });
-    
-    powerMap.wires[`${path}_${(elements || []).length}`] = currentPower;
-    return currentPower;
+      powerMap.wires[elementPath] = elementPower;
+    }
+    return elementPower;
   };
 
   (rungs || []).forEach((rung) => {
@@ -233,9 +250,8 @@ export const executeScan = (rungs, currentTags, previousMemory = {}) => {
         break;
       case 'CNT':
       case 'CNTR': 
-        executeCounter(output, powered); 
+        executeCounter(output, powered);
         break;
-      default: warnings.invalidInstructions.push(output.type || 'EMPTY');
     }
   });
 

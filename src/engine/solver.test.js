@@ -31,7 +31,7 @@ test('CNT counts down per edge and triggers when 0', () => {
   const downProgram = [{ 
     id: 'cntr-rung', 
     elements: [], 
-    output: { id: 'cntr', type: 'CNTR', tag: 'COUNT2', pv: '2', up: 'UP_TAG', down: 'DOWN_TAG', reset: 'RESET_TAG' } 
+    output: { id: 'cntr', type: 'CNTR', Output: 'COUNT2', pv: '2', up: 'UP_TAG', down: 'DOWN_TAG', reset: 'RESET_TAG' } 
   }];
   
   let c1 = executeScan(downProgram, tags({ UP_TAG: false, DOWN_TAG: true, RESET_TAG: false, COUNT2: false }));
