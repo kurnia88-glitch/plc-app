@@ -77,7 +77,7 @@ const InstructionMenuPortal = ({ instructionMenu, setInstructionMenu, instructio
 };
 
 const LadderWorkspace = () => {
-  const { rungs, setRungs, tags, setTags, setHistory, powerMap, counters, undo, redo } = useContext(PlcContext);
+  const { rungs, setRungs, tags, setHistory, powerMap, counters, undo, redo } = useContext(PlcContext);
   const [clipboard, setClipboard] = useState({ type: null, data: null });
   const [selectedItem, setSelectedItem] = useState(null);
   const [selectedRungs, setSelectedRungs] = useState([]);
@@ -96,37 +96,24 @@ const LadderWorkspace = () => {
 
   // ================= FITUR SAVE & LOAD =================
   
-  // 1. Save ke LocalStorage
   const saveToLocalStorage = () => {
-    const dataToSave = {
-      projectName,
-      tags,
-      // Kita simpan object rungs saat ini ke dalam struktur history present
-      rungs: rungs 
-    };
+    const dataToSave = { projectName, tags, rungs: rungs };
     localStorage.setItem('plc_ladder_diagram', JSON.stringify(dataToSave));
     alert(`Project "${projectName}" berhasil disimpan di browser!`);
   };
 
-  // 2. Load dari LocalStorage
   const loadFromLocalStorage = () => {
     const savedData = localStorage.getItem('plc_ladder_diagram');
     if (!savedData) {
       alert("Tidak ada data project yang tersimpan di browser.");
       return;
     }
-
     try {
       const parsed = JSON.parse(savedData);
       if (parsed.projectName) setProjectName(parsed.projectName);
       if (parsed.tags) setTags(parsed.tags);
       if (parsed.rungs) {
-        // Reset history ke kondisi rungs yang di-load
-        setHistory({
-          past: [],
-          present: parsed.rungs,
-          future: []
-        });
+        setHistory({ past: [], present: parsed.rungs, future: [] });
       }
       alert(`Project "${parsed.projectName || 'Untitled'}" berhasil di-load!`);
     } catch (error) {
@@ -134,13 +121,8 @@ const LadderWorkspace = () => {
     }
   };
 
-  // 3. Export ke file JSON (Bisa diunduh)
   const exportToJsonFile = () => {
-    const dataToSave = {
-      projectName,
-      tags,
-      rungs: rungs
-    };
+    const dataToSave = { projectName, tags, rungs: rungs };
     const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(dataToSave, null, 2));
     const downloadAnchor = document.createElement('a');
     downloadAnchor.setAttribute("href", dataStr);
@@ -150,7 +132,6 @@ const LadderWorkspace = () => {
     downloadAnchor.remove();
   };
 
-  // 4. Import dari file JSON
   const handleImportJson = (e) => {
     const fileReader = new FileReader();
     const file = e.target.files[0];
@@ -162,11 +143,7 @@ const LadderWorkspace = () => {
         if (parsed.projectName) setProjectName(parsed.projectName);
         if (parsed.tags) setTags(parsed.tags);
         if (parsed.rungs) {
-          setHistory({
-            past: [],
-            present: parsed.rungs,
-            future: []
-          });
+          setHistory({ past: [], present: parsed.rungs, future: [] });
         }
         alert(`File "${file.name}" berhasil di-import!`);
       } catch (err) {
@@ -174,13 +151,9 @@ const LadderWorkspace = () => {
       }
     };
     fileReader.readAsText(file);
-    // Reset file input value agar file yang sama bisa di-upload ulang jika perlu
     e.target.value = "";
   };
 
-
-
-  // Ref stabil (tidak ikut remount) untuk deteksi double-click manual pada kontak
   const lastTagClickRef = useRef({ id: null, time: 0 });
 
   const doubleCoilTags = useMemo(() => {
@@ -207,7 +180,6 @@ const LadderWorkspace = () => {
       });
   };
 
-  // Cari index elemen di dalam array tempatnya berada (top-level rung.elements ATAU branches[targetPath] tertentu)
   const findElementIndexInScope = (rung, branchId, targetPath, elementId) => {
     if (!branchId) return (rung?.elements || []).findIndex(e => String(e.id) === String(elementId));
     const findBranchEl = (els) => {
@@ -227,7 +199,6 @@ const LadderWorkspace = () => {
     return arr.findIndex(e => String(e.id) === String(elementId));
   };
 
-  // Hapus elemen lalu pilih line/zona di SEBELAH KIRI posisi elemen yang dihapus
   const deleteElementAndSelectLeft = (rungId, elementId, isOutput, branchId = null, targetPath = null) => {
     if (isOutput) {
       setRungs(prev => prev.map(r => String(r.id) === String(rungId) ? { ...r, output: null } : r));
@@ -538,7 +509,7 @@ const LadderWorkspace = () => {
         const traverse = (elements, branchId = null, targetPath = null) => {
           order.push({ type: 'zone', rungId: rung.id, index: 0, branchId, targetPath });
           elements.forEach((el, i) => {
-            order.push({ type: 'element', rungId: rung.id, elementId: el.id, isOutput: false, branchId, targetPath });
+            order.push({ type: 'element', rungId: rung.id, elementId: el.id, isOutput: false, branchId, targetPath, elementType: el.type });
             if (el.type === 'BRANCH') {
               (el.branches || []).forEach((path, pathIdx) => traverse(path, el.id, pathIdx));
             }
@@ -548,24 +519,116 @@ const LadderWorkspace = () => {
         traverse(rung.elements || []);
         order.push({ type: 'append_or_output', rungId: rung.id });
         if (rung.output) {
-          order.push({ type: 'element', rungId: rung.id, elementId: rung.output.id, isOutput: true });
+          order.push({ type: 'element', rungId: rung.id, elementId: rung.output.id, isOutput: true, elementType: rung.output.type });
         }
       });
       return order;
     };
 
-    const moveSelection = (offset) => {
+    const getDomId = (item) => {
+      if (!item) return null;
+      if (item.type === 'zone') return `zone_${item.rungId}_${item.index}_${item.branchId || 'main'}_${item.targetPath || '0'}`;
+      if (item.type === 'element') return `block-${item.elementId}`;
+      if (item.type === 'append_or_output') return `zone_append_${item.rungId}`;
+      return null;
+    };
+
+    const moveSpatial = (dx, dy) => {
+      if (!selectedItem) return;
+      setSelectedElements({ rungId: null, ids: [] });
+      setSelectedRungs([]);
+
       const navOrder = getNavOrder();
-      const currentIndex = navOrder.findIndex(item => isSameSelection(item, selectedItem));
-      if (currentIndex !== -1) {
-        const nextIndex = Math.max(0, Math.min(navOrder.length - 1, currentIndex + offset));
-        setSelectedItem(navOrder[nextIndex]);
-      } else if (navOrder.length > 0) {
-        setSelectedItem(navOrder[0]);
+      const currentId = getDomId(selectedItem);
+      const currentEl = document.getElementById(currentId);
+      if (!currentEl) return;
+
+      const currentRect = currentEl.getBoundingClientRect();
+      const currentCenter = {
+          x: currentRect.left + currentRect.width / 2,
+          y: currentRect.top + currentRect.height / 2
+      };
+
+      let bestLeftRight = null;
+      let minLeftRightDist = Infinity;
+      const rowThreshold = 25; 
+
+      let verticalCandidates = [];
+
+      navOrder.forEach(item => {
+          if (isSameSelection(item, selectedItem)) return;
+          if (item.type === 'element' && item.elementType === 'BRANCH') return; 
+
+          const id = getDomId(item);
+          const el = document.getElementById(id);
+          if (!el) return;
+
+          const rect = el.getBoundingClientRect();
+          const center = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+
+          if (dx !== 0) { 
+              if (Math.abs(center.y - currentCenter.y) <= rowThreshold) {
+                  const diffX = center.x - currentCenter.x;
+                  if ((dx > 0 && diffX > 0) || (dx < 0 && diffX < 0)) {
+                      if (item.rungId === selectedItem.rungId) {
+                          const dist = Math.abs(diffX);
+                          if (dist < minLeftRightDist) {
+                              minLeftRightDist = dist;
+                              bestLeftRight = item;
+                          }
+                      }
+                  }
+              }
+          } else if (dy !== 0) { 
+              const diffY = center.y - currentCenter.y;
+              if ((dy > 0 && diffY > 0) || (dy < 0 && diffY < 0)) {
+                  const distY = Math.abs(diffY);
+                  if (distY > rowThreshold) { 
+                      verticalCandidates.push({
+                          item,
+                          rungId: item.rungId,
+                          distY: distY,
+                          distX: Math.abs(center.x - currentCenter.x)
+                      });
+                  }
+              }
+          }
+      });
+
+      let finalSelection = null;
+
+      if (dx !== 0 && bestLeftRight) {
+          finalSelection = bestLeftRight;
+      } else if (dy !== 0 && verticalCandidates.length > 0) {
+          let targetCands = verticalCandidates.filter(c => c.rungId === selectedItem.rungId);
+          let isSameRung = true;
+
+          if (targetCands.length === 0) {
+              targetCands = verticalCandidates;
+              isSameRung = false;
+          }
+
+          const minDistY = Math.min(...targetCands.map(c => c.distY));
+          let rowCands = targetCands.filter(c => Math.abs(c.distY - minDistY) <= rowThreshold);
+          rowCands.sort((a, b) => a.distX - b.distX);
+
+          if (isSameRung) {
+              finalSelection = rowCands[0].item;
+          } else {
+              finalSelection = { type: 'zone', rungId: rowCands[0].rungId, index: 0, branchId: null, targetPath: null };
+          }
+      }
+
+      if (finalSelection) {
+          setSelectedItem(finalSelection);
+          setTimeout(() => {
+              const el = document.getElementById(getDomId(finalSelection));
+              if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+          }, 10);
       }
     };
 
-    const handleCustomMove = () => moveSelection(1);
+    const handleCustomMove = () => moveSpatial(1, 0);
     window.addEventListener('plc-move-right', handleCustomMove);
 
     const handleKeyDown = (e) => {
@@ -707,9 +770,10 @@ const LadderWorkspace = () => {
         return;
       }
 
-      if (e.key === 'ArrowRight') { e.preventDefault(); moveSelection(1); return; }
-      if (e.key === 'ArrowLeft') { e.preventDefault(); moveSelection(-1); return; }
-      
+      if (e.key === 'ArrowRight') { e.preventDefault(); moveSpatial(1, 0); return; }
+      if (e.key === 'ArrowLeft') { e.preventDefault(); moveSpatial(-1, 0); return; }
+      if (e.key === 'ArrowDown') { e.preventDefault(); moveSpatial(0, 1); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); moveSpatial(0, -1); return; }
 
       if (type === 'element') {
         if (e.key === 'Enter') {
@@ -776,6 +840,17 @@ const LadderWorkspace = () => {
       window.removeEventListener('plc-move-right', handleCustomMove);
     };
   }, [selectedItem, selectedRungs, selectedElements, rungs, tags, instructionMenu, clipboard]);
+
+  const moveRung = (offset) => {
+    if (!selectedItem) return;
+    const currentRungIndex = rungs.findIndex(r => String(r.id) === String(selectedItem.rungId));
+    const nextRungIndex = Math.max(0, Math.min(rungs.length - 1, currentRungIndex + offset));
+    
+    if (currentRungIndex !== nextRungIndex) {
+      const targetRung = rungs[nextRungIndex];
+      setSelectedItem({ type: 'zone', rungId: targetRung.id, index: 0, branchId: null, targetPath: null });
+    }
+  };
 
   const handleDragBoxStart = (e, rungId) => {
     if (e.button !== 0 || e.target.closest('button, input, select, .cursor-pointer, .cursor-grab')) return;
@@ -930,18 +1005,48 @@ const LadderWorkspace = () => {
     setSelectedItem({ type: 'element', rungId: selection.rungId, elementId: newElementId, isOutput: targetGroup === 'output', isEditing: false });
   };
 
-  const InsertZone = ({ rungId, index, targetPath = null, branchId = null }) => {
+  // --- FUNGSI BARU UNTUK KALKULASI ALIRAN DAYA LOKAL YANG AKURAT ---
+  const evaluateWirePowers = (elements, initialPower) => {
+    const wires = [initialPower];
+    let current = initialPower;
+    (elements || []).forEach(el => {
+      if (['NO', 'NC', 'P', 'N'].includes(el.type)) {
+        const tagVal = el.tag ? Boolean(tags?.[el.tag]?.value) : false;
+        if (el.type === 'NO' || el.type === 'P') current = current && tagVal;
+        else current = current && !tagVal;
+      } else if (el.type === 'BRANCH') {
+        let branchPasses = false;
+        (el.branches || []).forEach(path => {
+          const pathOutput = evaluateWirePowers(path, current);
+          if (pathOutput[pathOutput.length - 1]) branchPasses = true;
+        });
+        current = branchPasses;
+      } else {
+        current = powerMap?.elements?.[el.id] || false;
+      }
+      wires.push(current);
+    });
+    return wires;
+  };
+
+  const InsertZone = ({ rungId, index, targetPath = null, branchId = null, overridePower = null }) => {
     const [isOver, setIsOver] = useState(false);
     const prefix = branchId ? `${branchId}_b${targetPath}` : `rung_${rungId}`;
-    const isPowered = powerMap.wires[`${prefix}_${index}`];
+    
+    // Perbaikan: gunakan overridePower (dari hasil kalkulasi dinamis) jika disediakan
+    const isPowered = (overridePower !== null && overridePower !== undefined) ? overridePower : powerMap.wires[`${prefix}_${index}`];
+    
     const isSelected = selectedItem?.type === 'zone' && 
                        String(selectedItem?.rungId) === String(rungId) && 
                        selectedItem?.index === index && 
                        String(selectedItem?.branchId || '') === String(branchId || '') && 
                        String(selectedItem?.targetPath || '') === String(targetPath || '');
 
+    const domId = `zone_${rungId}_${index}_${branchId || 'main'}_${targetPath || '0'}`;
+
     return (
       <div
+        id={domId}
         onClick={(e) => { 
           e.stopPropagation(); 
           setSelectedItem({ type: 'zone', rungId, index, branchId, targetPath });
@@ -951,15 +1056,14 @@ const LadderWorkspace = () => {
         onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); setIsOver(true); }}
         onDragLeave={(e) => { e.preventDefault(); e.stopPropagation(); setIsOver(false); }}
         onDrop={(e) => { setIsOver(false); handleDropInsert(e, rungId, index, targetPath, branchId); }}
-        className={`relative z-10 flex items-center justify-center h-16 shrink-0 cursor-pointer transition-all duration-150
-          ${(isOver || isSelected) ? 'w-12 mx-1' : 'w-4 mx-0 hover:w-8'}`}
+        className={`relative flex items-center justify-center h-16 shrink-0 cursor-pointer w-4 transition-all duration-150 ${isSelected || isOver ? 'z-[100]' : 'z-10'}`}
       >
         <div className={`absolute left-0 right-0 h-[2.5px] top-[31px] z-10 transition-colors duration-200 
           ${isPowered ? 'bg-green-500' : 'bg-blue-600'}`}></div>
         
         {(isOver || isSelected) && (
-          <div className={`absolute inset-y-2 inset-x-0.5 border-2 border-dashed rounded z-20 transition-all pointer-events-none
-            ${isOver ? 'bg-blue-100/80 border-blue-500 scale-105' : 'bg-transparent border-blue-500 ring-2 ring-blue-400/30'}`}>
+          <div className={`absolute inset-y-2 -inset-x-3 border-2 border-dashed rounded z-20 pointer-events-none transition-all
+            ${isOver ? 'bg-blue-100/80 border-blue-500 scale-105' : 'bg-blue-50/50 border-blue-500 ring-2 ring-blue-400/30'}`}>
           </div>
         )}
       </div>
@@ -998,7 +1102,7 @@ const LadderWorkspace = () => {
     return <svg viewBox="0 0 40 40" className={baseClass}><path d="M 0 20 H 40" /></svg>;
   };
 
-  const PlcBlock = ({ el, rungId, isOutput = false, path = null, branchId = null, isInputPowered = false }) => {
+  const PlcBlock = ({ el, rungId, isOutput = false, path = null, branchId = null, isInputPowered = false, isOutputPowered = false }) => {
     const isColBranched = !!branchId;
     const isBoxInstruction = ['COMPARE', 'MOVE', 'ADD', 'SUB', 'MUL', 'DIV', 'CNT', 'CNTR'].includes(el.type);
     
@@ -1040,7 +1144,7 @@ const LadderWorkspace = () => {
     const isDoubleCoil = isOutput && el.type === 'COIL' && doubleCoilTags.includes(el.tag);
     const isError = el.tag && (!isTagInList || (requiresBool && !hasCompatibleType) || isDoubleCoil);
     
-    const isPowered = powerMap.elements[el.id];
+    const isPowered = powerMap?.elements?.[el.id] || false;
     let isSymbolPowered = isPowered;
 
     if (['NO', 'NC', 'P', 'N'].includes(el.type)) {
@@ -1049,10 +1153,6 @@ const LadderWorkspace = () => {
       isSymbolPowered = isPowered || Boolean(tags?.[el.tag]?.value);
     }
     
-    if ((el.type === 'SET' || el.type === 'RESET') && el.tag) {
-      isSymbolPowered = isPowered || Boolean(tags?.[el.tag]?.value);
-    }
-
     const isSelected = selectedItem?.type === 'element' && String(selectedItem?.elementId) === String(el.id);
     const isEditing = isSelected && selectedItem?.isEditing && !isBoxInstruction;
     
@@ -1079,7 +1179,6 @@ const LadderWorkspace = () => {
           setLocalTag(selectedItem.initialChar);
           setSelectedItem(prev => ({ ...prev, initialChar: null }));
         } else {
-          // PERBAIKAN 2: Blok teks otomatis saat edit dibuka dari enter/double click
           inputRef.current.select();
         }
       }
@@ -1124,7 +1223,7 @@ const LadderWorkspace = () => {
             setSelectedRungs([]);
           }}
         >
-          <div className="absolute -top-7 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity z-[60]">
+          <div className="absolute -top-4 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity z-[60]">
             {!isOutput && el.type !== 'BRANCH' && !isColBranched && (
               <button onClick={(e) => { e.stopPropagation(); wrapWithBranch(rungId, el.id, branchId); }} className="bg-blue-100 text-blue-700 border border-blue-300 rounded px-1.5 py-0.5 text-[10px] font-bold shadow hover:bg-blue-200 cursor-pointer">Branch</button>
             )}
@@ -1277,12 +1376,10 @@ const LadderWorkspace = () => {
           ${isSelected ? 'ring-2 ring-blue-500 ring-offset-4 rounded-md bg-blue-50/40 scale-105' : ''}
           ${isBlockSelected ? 'ring-2 ring-blue-600 rounded-md bg-blue-100' : 'hover:scale-102'}`}
       >
-        {/* Left Wire Extension */}
         <div className={`absolute top-[31px] left-0 h-[2.5px] ${isInputPowered ? 'bg-green-500' : 'bg-blue-600'} -z-10`} style={{ right: isBoxInstruction ? '50%' : 'calc(50% + 20px)' }} />
-        {/* Right Wire Extension */}
-        <div className={`absolute top-[31px] right-0 h-[2.5px] ${isSymbolPowered ? 'bg-green-500' : 'bg-blue-600'} -z-10`} style={{ left: isBoxInstruction ? '50%' : 'calc(50% + 20px)' }} />
+        <div className={`absolute top-[31px] right-0 h-[2.5px] ${isOutputPowered ? 'bg-green-500' : 'bg-blue-600'} -z-10`} style={{ left: isBoxInstruction ? '50%' : 'calc(50% + 20px)' }} />
 
-        <div className="absolute -top-7 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity z-[60]">
+        <div className="absolute -top-4 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity z-[60]">
           {!isOutput && el.type !== 'BRANCH' && !isColBranched && (
             <button 
               onClick={(e) => { e.stopPropagation(); wrapWithBranch(rungId, el.id, branchId); }}
@@ -1399,14 +1496,16 @@ const LadderWorkspace = () => {
     );
   };
 
-  const BranchBlock = ({ el, rungId, isFirst = false, isNested = false, isFirstInPath = false, isLastInPath = false, mergeRight = false }) => {
-    const isInputPowered = powerMap.branchIn[el.id];
-    const isOutputPowered = powerMap.elements[el.id];
+  // Perbaikan Signature BranchBlock agar menerima pasokan daya input
+  const BranchBlock = ({ el, rungId, isFirst = false, isNested = false, isFirstInPath = false, isLastInPath = false, mergeRight = false, isInputPowered = false, isOutputPowered = false }) => {
     const branches = el.branches || [[], []];
     const pathCount = branches.length;
     const maxElementsInPath = Math.max(...branches.map(p => (p || []).length), 0);
     const isSingleColumn = maxElementsInPath <= 1;
     
+    // Perbaikan: kalkulasi manual untuk fallback logikal jika state dari powerMap internal tidak tervalidasi atau undefined (bug yang menyebabkan jalur biru)
+    const pathPowers = branches.map(path => evaluateWirePowers(path, isInputPowered));
+
     return (
       <div 
         id={`block-${el.id}`}
@@ -1424,6 +1523,8 @@ const LadderWorkspace = () => {
           const isPathEditing = selectedItem?.isEditing && selectedItem.type === 'element' && isEditingElementInside(branchPath || [], selectedItem.elementId);
           const isFirstRow = bIdx === 0;
           const isLastRow = bIdx === pathCount - 1;
+          
+          const pathEndPower = powerMap.wires[`${el.id}_b${bIdx}_${(branchPath || []).length}`] || pathPowers[bIdx][(branchPath || []).length];
 
           return (
             <div 
@@ -1444,60 +1545,49 @@ const LadderWorkspace = () => {
                 className="absolute left-[-16px] top-[24px] bg-red-100 text-red-700 border border-red-300 rounded-full w-3.5 h-3.5 text-[8px] font-bold opacity-0 group-hover/branch:opacity-100 flex items-center justify-center shadow z-50 cursor-pointer"
               >-</button>
 
-              {/* LEFT VERTICAL LINE - only if NOT isFirst (isFirst takes from source/parent) */}
               {!isFirst && (
                 <div 
                   className={`absolute left-0 w-[2.5px] -translate-x-1/2 z-0 transition-colors ${isInputPowered ? 'bg-green-500' : 'bg-blue-600'}`}
-                  style={{
-                    top: isFirstRow ? '31px' : '0',
-                    bottom: isLastRow ? 'auto' : '-16px',
-                    height: isLastRow ? '31px' : undefined,
-                  }}
+                  style={{ top: isFirstRow ? '31px' : '0', bottom: isLastRow ? 'auto' : '-16px', height: isLastRow ? '31px' : undefined }}
                 ></div>
               )}
 
-              {/* RIGHT VERTICAL LINE - always present */}
               <div 
                 className={`absolute right-0 w-[2.5px] translate-x-1/2 z-0 transition-colors ${isOutputPowered ? 'bg-green-500' : 'bg-blue-600'}`}
-                style={{
-                  top: isFirstRow ? '31px' : '0',
-                  bottom: isLastRow ? 'auto' : '-16px',
-                  height: isLastRow ? '31px' : undefined,
-                }}
+                style={{ top: isFirstRow ? '31px' : '0', bottom: isLastRow ? 'auto' : '-16px', height: isLastRow ? '31px' : undefined }}
               ></div>
 
-              {/* Initial wire from power rail to branch */}
               {isFirst && (
                 <div className={`absolute top-[31px] left-[-34px] w-[34px] h-[2.5px] ${isInputPowered ? 'bg-green-500' : 'bg-blue-600'} z-0`} />
               )}
 
-              <InsertZone rungId={rungId} index={0} targetPath={bIdx} branchId={el.id} isPowered={isInputPowered} />
+              <InsertZone rungId={rungId} index={0} targetPath={bIdx} branchId={el.id} overridePower={pathPowers[bIdx][0]} />
               
               {(branchPath || []).map((child, i) => {
                 const isFirstInPath = i === 0;
                 const isLastInPath = i === branchPath.length - 1;
                 const nextElement = isLastInPath ? null : branchPath[i + 1];
                 const shouldMergeRight = isLastInPath || (nextElement && nextElement.type === 'BRANCH');
-                const inputPower = i === 0 ? isInputPowered : powerMap.elements[branchPath[i - 1].id];
+                
+                // Gunakan pathPowers sebagai fail-safe dari perhitungan dinamis lokal
+                const inputPower = powerMap.wires[`${el.id}_b${bIdx}_${i}`] || pathPowers[bIdx][i];
+                const outputPower = powerMap.wires[`${el.id}_b${bIdx}_${i + 1}`] || pathPowers[bIdx][i + 1];
 
                 return (
                   <React.Fragment key={child.id}>
                     {child.type === 'BRANCH' ? 
-                      <BranchBlock el={child} rungId={rungId} isFirst={isFirst && isFirstInPath} isNested={true} isFirstInPath={isFirstInPath} isLastInPath={isLastInPath} mergeRight={shouldMergeRight} /> : 
-                      <PlcBlock el={child} rungId={rungId} path={bIdx} branchId={el.id} isInputPowered={inputPower} />
+                      <BranchBlock el={child} rungId={rungId} isFirst={isFirst && isFirstInPath} isNested={true} isFirstInPath={isFirstInPath} isLastInPath={isLastInPath} mergeRight={shouldMergeRight} isInputPowered={inputPower} isOutputPowered={outputPower} /> : 
+                      <PlcBlock el={child} rungId={rungId} path={bIdx} branchId={el.id} isInputPowered={inputPower} isOutputPowered={outputPower} />
                     }
-                    <InsertZone rungId={rungId} index={i + 1} targetPath={bIdx} branchId={el.id} isPowered={powerMap.elements[child.id]} />
+                    <InsertZone rungId={rungId} index={i + 1} targetPath={bIdx} branchId={el.id} overridePower={pathPowers[bIdx][i + 1]} />
                   </React.Fragment>
                 );
               })}
 
-              {/* Filler wire for empty paths or shorter paths */}
               {(!branchPath || branchPath.length === 0 || branchPath[branchPath.length - 1].type !== 'BRANCH') && (
                 <div className="flex-1 relative h-[64px] min-w-0">
                   <div className={`absolute left-0 right-0 top-[31px] h-[2.5px] z-0 transition-colors ${
-                    (branchPath && branchPath.length > 0 ? powerMap.elements[branchPath[branchPath.length - 1].id] : isInputPowered)
-                      ? 'bg-green-500'
-                      : 'bg-blue-600'
+                    pathEndPower ? 'bg-green-500' : 'bg-blue-600'
                   }`}></div>
                 </div>
               )}
@@ -1519,9 +1609,11 @@ const LadderWorkspace = () => {
   const SmartEndWireZone = ({ rung, isEndPowered }) => {
     const [isOver, setIsOver] = useState(false);
     const isSelected = selectedItem?.type === 'append_or_output' && String(selectedItem?.rungId) === String(rung.id);
+    const domId = `zone_append_${rung.id}`; 
 
     return (
       <div
+        id={domId} 
         onClick={(e) => { 
           e.stopPropagation(); 
           setSelectedItem({ type: 'append_or_output', rungId: rung.id }); 
@@ -1578,12 +1670,15 @@ const LadderWorkspace = () => {
 
         <div className="flex flex-col gap-8">
           {(rungs || []).map((rung, index) => {
-            const isEndPowered = powerMap.outputs[rung.id];
             const hasCoilError = rung.output && rung.output.type === 'COIL' && doubleCoilTags.includes(rung.output.tag);
             const railColorLeft = hasCoilError ? 'bg-red-500 shadow-[2px_0_5px_#ef4444]' : 'bg-green-500 shadow-[2px_0_5px_#22c55e]';
             const railColorRight = hasCoilError ? 'bg-red-500 shadow-[-2px_0_5px_#ef4444]' : 'bg-blue-500 shadow-[-2px_0_5px_#3b82f6]';
             const hasIncomplete = rungHasIncompleteComponent(rung);
             const isActiveRung = String(selectedItem?.rungId) === String(rung.id) || selectedRungs.includes(rung.id) || selectedElements.rungId === rung.id;
+
+            // Mengeksekusi fall-back dinamis untuk garis terluar
+            const mainRungWires = evaluateWirePowers(rung.elements, true);
+            const isEndPowered = powerMap.outputs[rung.id] || mainRungWires[mainRungWires.length - 1];
 
             return (
               <div
@@ -1630,7 +1725,6 @@ const LadderWorkspace = () => {
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="9" cy="12" r="1"></circle><circle cx="9" cy="5" r="1"></circle><circle cx="9" cy="19" r="1"></circle><circle cx="15" cy="12" r="1"></circle><circle cx="15" cy="5" r="1"></circle><circle cx="15" cy="19" r="1"></circle></svg>
                     </button>
                     <span className={`font-bold font-mono text-sm tracking-widest ${hasIncomplete ? 'text-red-600' : selectedRungs.includes(rung.id) ? 'text-blue-800' : 'text-slate-600'}`}>RUNG {String(index).padStart(2, '0')}</span>
-                    {hasIncomplete && <span className="ml-2 text-[10px] font-bold text-red-600 bg-red-100 px-2 py-0.5 rounded">Parameter Belum Lengkap</span>}
                   </div>
                   <div className="flex gap-2">
                     <button onClick={(e) => { e.stopPropagation(); setClipboard({ type: 'rungs', data: [deepClone(rung)] }); }} className="text-[10px] bg-white text-slate-600 px-2 py-1 border border-slate-300 hover:bg-slate-100 rounded transition-colors shadow-sm">Copy</button>
@@ -1645,7 +1739,6 @@ const LadderWorkspace = () => {
                   onMouseUp={(e) => handleDragBoxEnd(e, rung)}
                   onMouseLeave={(e) => handleDragBoxEnd(e, rung)}
                 >
-                  {/* Kotak Drag Visual */}
                   {dragBox && dragBox.rungId === rung.id && (
                     <div 
                       className="absolute bg-blue-500/20 border border-blue-500 z-[200] pointer-events-none"
@@ -1665,32 +1758,33 @@ const LadderWorkspace = () => {
 
                     <div className="flex items-start z-10 min-w-max bg-transparent pointer-events-none *:pointer-events-auto">
                       {(rung.elements || []).map((el, i) => {
-                        const isInputPowered = i === 0 ? rung.isPowered : powerMap.elements[rung.elements[i - 1].id];
+                        const inputPower = powerMap.wires[`rung_${rung.id}_${i}`] || mainRungWires[i];
+                        const outputPower = powerMap.wires[`rung_${rung.id}_${i + 1}`] || mainRungWires[i + 1];
                         const nextElement = i === rung.elements.length - 1 ? null : rung.elements[i + 1];
                         const shouldMergeRight = nextElement && nextElement.type === 'BRANCH';
+                        
                         return (
                           <React.Fragment key={el.id}>
-                            {i === 0 && <InsertZone rungId={rung.id} index={0} isPowered={rung.isPowered} />}
+                            {i === 0 && <InsertZone rungId={rung.id} index={0} overridePower={mainRungWires[0]} />}
                             {el.type === 'BRANCH' ? 
-                              <BranchBlock el={el} rungId={rung.id} isFirst={i === 0} isNested={false} mergeRight={shouldMergeRight} /> : 
-                              <PlcBlock el={el} rungId={rung.id} isInputPowered={isInputPowered} />
+                              <BranchBlock el={el} rungId={rung.id} isFirst={i === 0} isNested={false} mergeRight={shouldMergeRight} isInputPowered={inputPower} isOutputPowered={outputPower} /> : 
+                              <PlcBlock el={el} rungId={rung.id} isInputPowered={inputPower} isOutputPowered={outputPower} />
                             }
-                            <InsertZone rungId={rung.id} index={i + 1} isPowered={powerMap.elements[el.id]} />
+                            <InsertZone rungId={rung.id} index={i + 1} overridePower={mainRungWires[i + 1]} />
                           </React.Fragment>
                         );
                       })}
-                    </div>
-
-                    <div className="pointer-events-auto flex-1 flex">
-                       <SmartEndWireZone rung={rung} isEndPowered={isEndPowered} />
-                    </div>
-
-                    {rung.output && (
-                      <div className="z-20 bg-transparent px-2 sticky right-2 flex items-start pointer-events-none *:pointer-events-auto">
-                        <PlcBlock el={rung.output} rungId={rung.id} isOutput={true} />
                       </div>
-                    )}
-                  </div>
+                      <div className="pointer-events-auto flex-1 flex">
+                         <SmartEndWireZone rung={rung} isEndPowered={isEndPowered} />
+                      </div>
+
+                      {rung.output && (
+                        <div className="z-20 bg-transparent px-2 sticky right-2 flex items-start pointer-events-none *:pointer-events-auto">
+                          <PlcBlock el={rung.output} rungId={rung.id} isOutput={true} isInputPowered={isEndPowered} isOutputPowered={powerMap?.elements?.[rung.output.id]} />
+                        </div>
+                      )}
+                    </div>
                   <div className={`w-[3px] sticky right-0 z-20 transition-colors duration-300 ${railColorRight}`}></div>
                 </div>
               </div>
